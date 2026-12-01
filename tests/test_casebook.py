@@ -119,3 +119,37 @@ def test_applications_can_run_their_own_prompts_offline():
     core = Core(Settings(force_fake=True))
     assert core.run_prompt(p, {"text": "three little words"}).words == 3
     assert core.run_prompt(p, {"text": "three little words"}).words == 3          # second call comes from the cache
+
+
+def test_restand_follows_decisions(mission):
+    case = _case(mission)
+    got = case.ingest(ep(HOUSE), risk="attack")
+    hid, tid = got.hypothesis_ids[0], got.trajectories[0]
+    before = case.hypothesis(hid).standing
+    case.confirm(tid, by="a", note="seen it myself")
+    assert case.hypothesis(hid).standing is None                  # cleared by the decision
+    was, now = case.restand(hid)
+    assert was is None and now >= before and case.hypothesis(hid).standing == now
+    case.reject(tid, by="a", note="wrong house")
+    assert case.restand(hid)[1] == 0.0
+
+
+def test_update_hypothesis_bumps_version_and_is_recorded(mission):
+    case = _case(mission)
+    hid = case.add_hypothesis("Radicals scout members' homes", risk="attack")
+    case.update_hypothesis(hid, "Radicals scout members' homes on Elm Street", by="a", note="narrower")
+    h = case.hypothesis(hid)
+    assert h.version == 2 and "Elm Street" in h.claim
+    d = case.decisions_on(hid)[-1]
+    assert d["previous_claim"] == "Radicals scout members' homes" and d["note"] == "narrower"
+
+
+def test_public_look_back_for_an_analyst_hypothesis(mission):
+    case = _case(mission)
+    case.ingest(ep("The bakery on Main Street extended its opening hours.", eid="e0"), risk="attack")
+    assert len(case.unattached) == 1
+    hid = case.add_hypothesis("Someone is photographing members' houses before an attack", risk="attack")
+    found, calls = case.look_back(hid)
+    assert calls and all(lb.hypothesis_id == hid or case.hypothesis(lb.hypothesis_id).refines == hid for lb in found)
+    case.reject_hypothesis(hid, by="a", note="no")
+    assert case.look_back(hid) == ([], [])

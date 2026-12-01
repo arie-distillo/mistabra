@@ -33,6 +33,7 @@ from pathlib import Path
 from pydantic import Field
 
 from .core import Core
+from .core.scoring import noisy_or, weight_of
 from .core.llm.prompts import Out, Prompt
 from .core.types import (Assessment, Episode, Hypothesis, HypothesisRef, MissionContext, OperationalContext, SignalDraft,
                     StoredTrajectory, TrajectoryInput)
@@ -110,13 +111,57 @@ class Casebook:
         return [t for t in self.trs if hid is None or t.hypothesis_id == hid]
 
     def add_hypothesis(self, claim: str, *, risk: str, entities: tuple[str, ...] = (), author: str = "analyst") -> str:
-        """An analyst's own hypothesis (status open)."""
+        """An analyst's own hypothesis (status open). Call `look_back(hid)` to re-read earlier unattached episodes for it."""
         with self._lock:
             hid = self._next("H")
             self.hyps.append(Hypothesis(id=hid, risk_id=risk, claim=claim, entities=tuple(entities), author=author, role="primary",
                                         status="open"))
             self._save()
         return hid
+
+    def look_back(self, hid: str) -> tuple[list[LookBack], list]:
+        """Re-read the recent unattached episodes for one hypothesis (as `ingest` does for the hypotheses it creates).
+        Returns the trajectories found and the model call records. Costs one fast call plus 2-3 calls per re-read."""
+        h = self.hypothesis(hid)
+        if h is None:
+            raise KeyError(f"no hypothesis {hid!r}")
+        if h.status == "rejected" or h.role != "primary":
+            return [], []
+        calls: list = []
+        return self._look_back([h], calls), calls
+
+    def update_hypothesis(self, hid: str, claim: str, *, by: str | None = None, note: str = "") -> None:
+        """Rephrase a hypothesis. Its version goes up (assessments record the version they read) and the change is kept
+        as a decision; trajectories already attached stay, so re-read them if the meaning changed."""
+        claim = claim.strip()
+        if not claim:
+            raise ValueError("a hypothesis needs a claim")
+        with self._lock:
+            i = self._find(hid)
+            h = self.hyps[i]
+            if claim == h.claim:
+                return
+            self.hyps[i] = h.model_copy(update={"claim": claim, "version": h.version + 1})
+            self._decide("hypothesis", hid, h.status, by, note, previous=h.status, extra={"claim": claim, "previous_claim": h.claim})
+
+    def restand(self, hid: str) -> tuple[float | None, float]:
+        """Recompute a hypothesis's standing from its attached trajectories as they stand now (after analyst decisions
+        changed their weights): confirmed weighs 1, rejected 0, proposed `proposed_weight`; capped at `unconfirmed_cap`
+        while nothing attached is confirmed. Deterministic noisy-OR, whatever `Settings.standing` is (the judged
+        strategy needs an episode to judge). Returns (before, after) and keeps `after` as the hypothesis's standing."""
+        st = self.core.settings
+        with self._lock:
+            i = self._find(hid)
+            h = self.hyps[i]
+            attached = [t for t in self.trs if t.hypothesis_id == hid and t.role == "primary"][-st.max_attached:]
+            items = [{"stance": t.stance, "score": t.score, "weight": weight_of(t.status, st.proposed_weight)} for t in attached]
+            value = noisy_or(items)
+            if not any(t.status == "confirmed" for t in attached):
+                value = min(value, st.unconfirmed_cap)
+            before = h.standing
+            self.hyps[i] = h.model_copy(update={"standing": value})
+            self._save()
+        return before, value
 
     def set_mission(self, mission: MissionContext) -> None:
         """Replace the mission (documents and risks) of an open case. The version must change: assessments record the
@@ -290,9 +335,9 @@ class Casebook:
             self.hyps[i] = h.model_copy(update={"status": status, "version": h.version + 1})
             self._decide("hypothesis", hid, status, by, note, previous=h.status)
 
-    def _decide(self, kind, target, status, by, note, previous):
+    def _decide(self, kind, target, status, by, note, previous, extra: dict | None = None):
         self.decisions.append({"id": self._next("D"), "at": _now(), "by": by, "kind": kind, "target": target, "status": status,
-                               "previous": previous, "note": note, "assessment": self.traj_assessment.get(target)})
+                               "previous": previous, "note": note, "assessment": self.traj_assessment.get(target), **(extra or {})})
         self._save()
 
     # ================================================================ export
