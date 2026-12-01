@@ -33,10 +33,19 @@ from pathlib import Path
 from pydantic import Field
 
 from .core import Core
-from .core.scoring import noisy_or, weight_of
 from .core.llm.prompts import Out, Prompt
-from .core.types import (Assessment, Episode, Hypothesis, HypothesisRef, MissionContext, OperationalContext, SignalDraft,
-                    StoredTrajectory, TrajectoryInput)
+from .core.scoring import noisy_or, weight_of
+from .core.types import (
+    Assessment,
+    Episode,
+    Hypothesis,
+    HypothesisRef,
+    MissionContext,
+    OperationalContext,
+    SignalDraft,
+    StoredTrajectory,
+    TrajectoryInput,
+)
 
 
 def _norm(s: str) -> str:
