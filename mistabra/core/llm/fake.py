@@ -145,6 +145,15 @@ def claim_for(text: str, risk: str) -> str:
     return f"{subject} is contributing to: {risk.rstrip('.')}"
 
 
+# Fake answers for prompts that live outside the library (an application's own prompts run through Core.run_prompt).
+EXTERNAL: dict = {}
+
+
+def register_fake(task: str, fn) -> None:
+    """Teach the offline fake model to answer an application's prompt `task`: fn(variables) -> dict matching its schema."""
+    EXTERNAL[task] = fn
+
+
 class FakeProvider:
     """A PydanticAI FunctionModel: answers each prompt through the output tool, like a real model would, so the
     gateway's whole path (output tool, validation, retries, cache, records) runs offline."""
@@ -168,6 +177,8 @@ class FakeProvider:
         if task in self.overrides:
             o = self.overrides[task]
             out = o(d) if callable(o) else o
+        elif task in EXTERNAL:
+            out = EXTERNAL[task](d)
         else:
             out = getattr(self, "_" + task.replace(".", "_"))(d)
         args = out if isinstance(out, str) else json.dumps(out)

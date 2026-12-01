@@ -75,3 +75,47 @@ def test_look_back_can_be_turned_off_and_has_a_budget(mission):
     case = _case(mission, lookback_budget=0)
     case.ingest(Episode(id="x1", text="The council repainted the bus shelter on Main Road."))
     assert case.ingest(ep(HOUSE), risk="attack").lookback == []
+
+
+def test_set_mission_changes_the_mission_and_needs_a_new_version(mission, tmp_path):
+    import pytest
+    from mistabra.core import Document, MissionContext
+    case = Casebook(Core(Settings(force_fake=True)), mission, path=tmp_path / "c.sqlite")
+    with pytest.raises(ValueError):
+        case.set_mission(mission)
+    m2 = MissionContext(version=mission.version + "-2", documents=(*mission.documents, Document(id="d9", text="More background.")),
+                        risks=mission.risks)
+    case.set_mission(m2)
+    assert case.mission.version == m2.version
+    reopened = Casebook(Core(Settings(force_fake=True)), m2, path=tmp_path / "c.sqlite")
+    assert reopened._state()["mission_version"] == m2.version
+
+
+def test_read_accessors(mission):
+    case = Casebook(Core(Settings(force_fake=True)), mission)
+    h = case.add_hypothesis("Someone is mapping the household's routine.", risk=mission.risks[0].id)
+    got = case.ingest(ep(HOUSE, "e1"))
+    case.ingest(ep("The canteen added a vegetarian option to the lunch menu.", "e2"))
+    assert [e.id for e in case.episodes()] == ["e1", "e2"]
+    if got.trajectories:
+        t = got.trajectories[0]
+        assert case.assessment_for(t)["episode"]["id"] == "e1"
+        case.confirm(t, by="arie", note="checked")
+        assert [d["status"] for d in case.decisions_on(t)] == ["confirmed"]
+    assert case.assessment_for("nope") is None
+    assert h in {x.id for x in case.hypotheses()}
+
+
+def test_applications_can_run_their_own_prompts_offline():
+    from pydantic import BaseModel
+    from mistabra.core.llm.fake import register_fake
+    from mistabra.core.llm.prompts import Prompt
+
+    class Echo(BaseModel):
+        words: int
+
+    p = Prompt("app.echo", "1", "You count words.", "Count the words. Schema: {\"words\": int}", Echo, "fast")
+    register_fake("app.echo", lambda d: {"words": len(d["text"].split())})
+    core = Core(Settings(force_fake=True))
+    assert core.run_prompt(p, {"text": "three little words"}).words == 3
+    assert core.run_prompt(p, {"text": "three little words"}).words == 3          # second call comes from the cache

@@ -118,6 +118,37 @@ class Casebook:
             self._save()
         return hid
 
+    def set_mission(self, mission: MissionContext) -> None:
+        """Replace the mission (documents and risks) of an open case. The version must change: assessments record the
+        version they were made under, so two different missions must never share one."""
+        if mission.version == self.mission.version:
+            raise ValueError(f"mission version {mission.version!r} is already the current one")
+        with self._lock:
+            self.mission = mission
+            self._save()
+
+    def episodes(self) -> list[Episode]:
+        """Every episode the case has seen, attached to a hypothesis or not, in the order they were first assessed."""
+        seen: dict[str, Episode] = {}
+        for a in self.assessments:
+            e = a.get("episode") or {}
+            if e.get("id") and e["id"] not in seen:
+                seen[e["id"]] = Episode.model_validate(e)
+        for u in self.unattached:
+            e = u["episode"]
+            if e["id"] not in seen:
+                seen[e["id"]] = Episode.model_validate(e)
+        return list(seen.values())
+
+    def assessment_for(self, trajectory_id: str) -> dict | None:
+        """The stored assessment record a trajectory came from: episode, full core output (provenance included)."""
+        aid = self.traj_assessment.get(trajectory_id)
+        return next((a for a in self.assessments if a["id"] == aid), None) if aid else None
+
+    def decisions_on(self, target: str | None = None) -> list[dict]:
+        """Analyst decisions, all of them or those on one trajectory or hypothesis, oldest first."""
+        return [d for d in self.decisions if target is None or d["target"] == target]
+
     # ================================================================ ingest
     def ingest(self, episode: Episode, *, signal: SignalDraft | None = None, hypothesis=None, risk: str | None = None,
                scope: str = "given", detail: str = "full") -> Ingested:

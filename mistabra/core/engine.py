@@ -118,6 +118,12 @@ class Core:
             calls=tuple(run.rec.calls))
         return Assessment(groups=tuple(groups), pattern=trajectory.pattern, provenance=prov)
 
+    def run_prompt(self, prompt, variables: dict):
+        """Run a caller's own versioned prompt (a `mistabra.core.llm.prompts.Prompt`) through the same provider, cache,
+        call log and budget as the engine's prompts. Returns the validated output model. With the offline fake model,
+        register a fake answer first with `mistabra.core.llm.fake.register_fake(prompt.id, fn)`."""
+        return self.gw.call(prompt.id, variables, prompt=prompt)
+
     def _config(self) -> dict:
         st = self.settings
         return {"provider": self.provider.name, "model": st.model, "fast_model": st.fast_model, "standing": st.standing,
