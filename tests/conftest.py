@@ -41,11 +41,42 @@ def op():
     ))
 
 
+def complete(overrides: dict | None) -> dict:
+    """Hand-written `episode.assess` answers in tests state only what a test is about (a stance, a claim, a fit). A real
+    answer must also give each supported hypothesis its fit, reach and baselines (prompts._complete sends it back
+    otherwise); this fills in neutral values for what a fixture leaves out, so each test keeps its point."""
+    import json
+
+    def fill(out):
+        if isinstance(out, str):
+            out = json.loads(out)
+        if not isinstance(out, dict):
+            return out
+        out = dict(out)
+        entries = [("new", e, "supports") for e in out.get("new") or []] + \
+                  [("stored", e, e.get("stance", "unrelated")) for e in out.get("stored") or []] + \
+                  ([("given", out["given"], out["given"].get("stance", "supports"))] if isinstance(out.get("given"), dict) else [])
+        for _, e, stance in entries:
+            if stance in ("supports", "weakens"):
+                e.setdefault("fit", 0.5 if stance == "supports" else 0.1)
+            if stance == "supports":
+                e.setdefault("reach", 0.3)
+                b = e.get("baselines")
+                if not b or (isinstance(b, dict) and not (b.get("assessed") or b.get("new"))):
+                    e["baselines"] = {"new": [{"claim": "nothing beyond ordinary activity", "ordinary_outcome": "nothing happens", "fit": 0.2}]}
+        return out
+    out = dict(overrides or {})
+    if "episode.assess" in out:
+        o = out["episode.assess"]
+        out["episode.assess"] = (lambda d, o=o: fill(o(d))) if callable(o) else fill(o)
+    return out
+
+
 def make_core(overrides=None, **settings):
     """Tests exercise the judged path unless they say otherwise (it has the most moving parts); the product default is
     noisy_or (test_default_standing_is_noisy_or)."""
     settings.setdefault("standing", "judged")
-    return Core(Settings(force_fake=True, **settings), provider=FakeProvider(overrides or {}))
+    return Core(Settings(force_fake=True, **settings), provider=FakeProvider(complete(overrides)))
 
 
 @pytest.fixture

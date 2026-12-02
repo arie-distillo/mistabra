@@ -145,11 +145,16 @@ class Gateway:
         while True:
             hit = self.cache.get(key)
             if hit is not None:
+                try:
+                    out = p.schema.model_validate_json(hit)
+                except ValueError:       # cached before the schema grew stricter: ask the model again
+                    hit = None
+            if hit is not None:
                 self._count("cached")
                 if recorder is not None:
                     recorder.add(LLMCallRecord(task=task, prompt_version=p.version, model=model, cached=True, ok=True, latency_ms=0))
                 self._log_call(task, model, user, hit, True, 0, recorder, 0)
-                return p.schema.model_validate_json(hit)
+                return out
             # coalesce: the same request already in flight in another thread is awaited, not sent again
             with self._lock:
                 waiting = self._inflight.get(key)

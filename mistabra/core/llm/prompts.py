@@ -129,11 +129,34 @@ class _Assessment(Out):
     baselines: BaselinesOut = Field(default_factory=BaselinesOut)
 
 
+def _complete(a, stance: str):
+    """A supported hypothesis must come with its fit (above 0), reach and at least one ordinary explanation (baselines);
+    a weakened one with its fit. These are what the score is made of; a missing rationale only leaves the "why" empty. Live runs (Qwen 3.5, 2026-12-02) proposed new hypotheses
+    with only a claim: the defaults filled in fit 0, reach 0, no rationale and no baselines, and the layer recorded
+    "supports, score 0" links that had beaten nothing. Raising here sends the answer back to the model with the list of
+    what is missing (OUTPUT_RETRIES times) instead of recording a judgment the model never made."""
+    if stance not in ("supports", "weakens"):
+        return a
+    given = a.model_fields_set
+    missing = [f for f in ("fit", "reach") if f not in given and (f == "fit" or stance == "supports")]
+    if stance == "supports" and "fit" in given and a.fit <= 0:
+        missing.append("fit above 0 (an episode that supports a hypothesis fits it at least a little)")
+    if stance == "supports" and not (a.baselines.assessed or a.baselines.new):
+        missing.append("baselines (assess the listed ones, or add at least one ordinary explanation)")
+    if missing:
+        raise ValueError(f"a hypothesis the episode {stance} needs: {', '.join(missing)}")
+    return a
+
+
 class StoredVerdict(_Assessment):
     hypothesis_id: str
     stance: Literal["supports", "weakens", "unrelated"] = "unrelated"
     confidence: float = 0.8                  # that the stance is right
     revised_claim: str | None = None         # the corrected mechanism, when the evidence shows it works differently
+
+    @model_validator(mode="after")
+    def _check(self):
+        return _complete(self, self.stance)
 
 
 class NewHypothesis(_Assessment):
@@ -141,10 +164,18 @@ class NewHypothesis(_Assessment):
     entities: list[str] = Field(default_factory=list)
     refines: str | None = None               # id of the held hypothesis whose mechanism this one corrects
 
+    @model_validator(mode="after")
+    def _check(self):
+        return _complete(self, "supports")      # a new hypothesis is proposed because the episode supports it
+
 
 class GivenVerdict(_Assessment):
     stance: Literal["supports", "weakens", "unrelated"] = "supports"
     entities: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self):
+        return _complete(self, self.stance)
 
 
 class AssessOut(Out):
@@ -221,7 +252,7 @@ PROMPTS: dict[str, Prompt] = {
         "- If relevant, content: what in the episode connects it to the risk. " + CONTENT + " why: one sentence.\n"
         "Schema: {\"relevant\":bool,\"confidence\":0-1,\"radar\":int|null,\"touches\":[str],\"why\":str,\"content\":{...}|null}",
         TriageOut, "fast"),
-    "episode.assess": Prompt("episode.assess", "6", ANALYST,
+    "episode.assess": Prompt("episode.assess", "7", ANALYST,
         "Assess the episode against the risk and the hypotheses held about it (episode -> signal -> hypothesis -> risk).\n"
         "- signal: if both INPUT signal and detected_signal are null, articulate what in the episode connects it to the risk (or to the "
         "given hypothesis) as signal content; otherwise return null. " + CONTENT + "\n"
@@ -272,6 +303,8 @@ PROMPTS: dict[str, Prompt] = {
         "repetition, anonymity, tooling lower it). Use precedents (confirmed past trajectories) for consistency.\n"
         "- For a hypothesis the episode weakens: fit = how consistent the episode still is with it (low), rationale 1-2 sentences, "
         "no baselines.\n"
+        "- Never leave these out: every new hypothesis and every held or given one the episode supports carries fit (above 0), reach "
+        "and baselines (and a rationale); every one it weakens carries fit (and a rationale). An answer without them is sent back.\n"
         "- relevant: false only if the episode bears on nothing here.\n"
         "Schema: {\"relevant\":bool,\"signal\":{...}|null,"
         "\"given\":{\"stance\":\"supports\"|\"weakens\"|\"unrelated\",\"fit\":0-1,\"reach\":0-1,\"rationale\":str,\"missing\":[str],\"entities\":[str],\"baselines\":B}|null,"

@@ -5,11 +5,11 @@ from mistabra.casebook import Casebook
 from mistabra.core import Core, Episode, Settings
 from mistabra.core.llm.fake import FakeProvider
 
-from .conftest import HOUSE, ep
+from .conftest import HOUSE, complete, ep
 
 
 def _case(mission, op=None, path=None, **kw):
-    return Casebook(Core(Settings(force_fake=True), provider=FakeProvider(kw.pop("overrides", {}))), mission, op, path=path, **kw)
+    return Casebook(Core(Settings(force_fake=True), provider=FakeProvider(complete(kw.pop("overrides", {})))), mission, op, path=path, **kw)
 
 
 def test_ingest_keeps_what_the_core_returned(mission):

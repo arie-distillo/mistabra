@@ -5,6 +5,7 @@ import pytest
 
 from mistabra.core import Settings
 from mistabra.core.llm import OUTPUT_RETRIES, FakeProvider, Gateway, LLMAuthError, LLMOutputError, LLMTransportError, Recorder
+from tests.conftest import complete
 
 V = {"risk_text": "r", "context": [], "hypotheses": []}
 
@@ -126,7 +127,7 @@ def test_harness_keeps_and_reuses(tmp_path):
             return {"stored": [{"hypothesis_id": held[0]["id"], "stance": "supports", "confidence": 0.9, "fit": 0.4, "reach": 0.3}]}
         return fake._episode_assess(d)
     triage = lambda d: {**fake._episode_triage(d), "relevant": True, "confidence": 0.9, "touches": [h["id"] for h in d["held_hypotheses"]]}
-    res = run_scenario(Core(Settings(force_fake=True), provider=FakeProvider({"episode.assess": assess, "episode.triage": triage})), sc,
+    res = run_scenario(Core(Settings(force_fake=True), provider=FakeProvider(complete({"episode.assess": assess, "episode.triage": triage}))), sc,
                        log=lambda m: None)
     assert len(res.steps) == 2 and all(s.groups for s in res.steps)
     first = res.steps[0].groups[0]
@@ -296,10 +297,61 @@ def test_call_log_records_why_answers_were_sent_back(tmp_path):
 def test_baselines_as_a_bare_list_and_none_strings_are_accepted():
     from mistabra.core.llm.prompts import AssessOut
     out = AssessOut.model_validate({"given": "None", "stored": [
-        {"hypothesis_id": "H1", "stance": "supports", "baselines": []},
-        {"hypothesis_id": "H2", "stance": "supports", "baselines": [{"baseline_id": "B1", "fit": 0.4}, {"claim": "routine work", "fit": 0.6}]}]})
+        {"hypothesis_id": "H1", "stance": "unrelated", "baselines": []},
+        {"hypothesis_id": "H2", "stance": "supports", "fit": 0.7, "reach": 0.3, "rationale": "r",
+         "baselines": [{"baseline_id": "B1", "fit": 0.4}, {"claim": "routine work", "fit": 0.6}]}]})
     assert out.given is None and out.stored[0].baselines.assessed == [] and out.stored[0].baselines.new == []
     assert [b.baseline_id for b in out.stored[1].baselines.assessed] == ["B1"] and out.stored[1].baselines.new[0].claim == "routine work"
+
+
+def test_a_supported_hypothesis_without_its_scores_or_baselines_is_sent_back():
+    """Qwen 3.5 (2026-12-02) proposed hypotheses with only a claim; the defaults made them 'supports, fit 0, no baselines'."""
+    from pydantic import ValidationError
+
+    from mistabra.core.llm.prompts import AssessOut
+    full = {"fit": 0.6, "reach": 0.3, "rationale": "r", "baselines": {"new": [{"claim": "routine", "fit": 0.3}]}}
+    with pytest.raises(ValidationError) as e:
+        AssessOut.model_validate({"new": [{"claim": "the logger masks a compressor fault"}]})
+    assert "fit, reach, baselines" in str(e.value)
+    with pytest.raises(ValidationError):
+        AssessOut.model_validate({"new": [{**full, "claim": "c", "baselines": {"assessed": [], "new": []}}]})
+    with pytest.raises(ValidationError):
+        AssessOut.model_validate({"stored": [{**full, "hypothesis_id": "H1", "stance": "supports", "fit": 0}]})
+    with pytest.raises(ValidationError):
+        AssessOut.model_validate({"stored": [{"hypothesis_id": "H1", "stance": "weakens", "rationale": "r"}]})
+    with pytest.raises(ValidationError):
+        AssessOut.model_validate({"given": {"stance": "supports", "fit": 0.5}})
+    ok = AssessOut.model_validate({"stored": [{"hypothesis_id": "H1", "stance": "unrelated"},
+                                              {"hypothesis_id": "H2", "stance": "weakens", "fit": 0.1, "rationale": "r"}],
+                                   "new": [{**full, "claim": "c"}]})
+    assert ok.new[0].fit == 0.6 and ok.stored[1].fit == 0.1
+
+
+def test_an_incomplete_answer_is_sent_back_and_completed():
+    answers = iter([{"relevant": True, "new": [{"claim": "the logger masks a compressor fault"}]},
+                    {"relevant": True, "new": [{"claim": "the logger masks a compressor fault", "fit": 0.6, "reach": 0.4,
+                                                "rationale": "r", "baselines": {"new": [{"claim": "a flat battery", "fit": 0.4}]}}]}])
+    p, rec = FakeProvider({"episode.assess": lambda d: next(answers)}), Recorder()
+    out = _gw(p).call("episode.assess", {"episode": {"text": "x"}, "risk_text": "r"}, recorder=rec)
+    assert out.new[0].fit == 0.6 and rec.calls[0].retries == 1
+
+
+def test_a_cached_answer_that_no_longer_validates_is_asked_again(tmp_path):
+    import sqlite3
+    path = tmp_path / "c.sqlite"
+    v = {"episode": {"text": "x"}, "risk_text": "r"}
+    good = {"relevant": True, "new": [{"claim": "c", "fit": 0.6, "reach": 0.4, "rationale": "r", "baselines": {"new": [{"claim": "b", "fit": 0.2}]}}]}
+    g = _gw(FakeProvider({"episode.assess": good}), cache_path=path)
+    g.call("episode.assess", v)
+    con = sqlite3.connect(path)                     # what an older, laxer schema let through
+    stale = ('{"relevant":true,"new":[{"claim":"c","fit":0.0,"reach":0.0,"rationale":"",'
+             '"missing":[],"baselines":{"assessed":[],"new":[]},"entities":[],"refines":null}]}')
+    con.execute("UPDATE cache SET text = ?", (stale,))
+    con.commit()
+    con.close()
+    p = FakeProvider({"episode.assess": good})
+    out = _gw(p, cache_path=path).call("episode.assess", v)
+    assert p.calls == ["episode.assess"] and out.new[0].fit == 0.6
 
 
 def test_sharpening_the_analysts_hypothesis_is_not_a_false_alarm_in_a_control():
@@ -335,7 +387,7 @@ def test_look_back_reattaches_an_earlier_clue_to_a_new_hypothesis():
             return {"stored": [{"hypothesis_id": h["id"], "stance": "supports", "confidence": 0.9, "fit": 0.5, "reach": 0.3}
                                for h in d["held_hypotheses"] if h["claim"].startswith("Ice")]}
         return {"new": [{"claim": "Ice from the ice machine made the diners ill", "fit": 0.6, "reach": 0.4}]}
-    core = Core(Settings(force_fake=True), provider=FakeProvider({"episode.triage": triage, "episode.assess": assess}))
+    core = Core(Settings(force_fake=True), provider=FakeProvider(complete({"episode.triage": triage, "episode.assess": assess})))
     on = run_scenario(core, sc, log=lambda *_: None)
     looked = [lb for st in on.steps for lb in st.lookback]
     assert [lb["episode"] for lb in looked if lb["stance"] == "supports"] == [clue.label]
