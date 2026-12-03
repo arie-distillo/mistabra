@@ -293,6 +293,15 @@ _SCALE = ("Use the whole scale: 0 = refuted; 0.05-0.2 = a single weak or unconfi
           "strong, specific support from independent sources; 0.8-1 = confirmed by the analyst or near-certain. Proposed (unconfirmed) "
           "trajectories alone never put a hypothesis above 0.8: that range needs confirmation by the analyst.")
 
+# v0.7: claims stated more than the facts showed: a misattribution story built on "the wine list changed", a decoy
+# (a bakery opening at 4 a.m.) taken although the cuts start at 1 a.m., and "(Fact 0, Fact 2)" left in claims.
+CLAIM_RULE = ("A claim states how the event itself came about: the cause and the route by which it acts. When the risk is that a "
+              "cause is misidentified, a hypothesis is a candidate for the real cause, never a story about the investigation, the "
+              "reporting or who blamed what. Every actor, object, step, place and time in the claim must be shown by the episode "
+              "or a listed fact; a fact that contradicts a detail (a time, a place, a quantity) rules that mechanism out rather "
+              "than being overlooked. Never refer to facts by number or index.")
+
+
 PROMPTS: dict[str, Prompt] = {
     "radar.derive": Prompt("radar.derive", "2", ANALYST,
         "Given a risk and domain context, write 5-8 radars. A radar is a query that decides whether an episode (a short text "
@@ -313,9 +322,10 @@ PROMPTS: dict[str, Prompt] = {
         "- relevant: true if the episode touches a held hypothesis, answers a radar, or could be a step toward the risk that a thoughtful "
         "analyst would want to look at. Be conservative otherwise: most episodes are not relevant to most risks. confidence 0-1.\n"
         "- If relevant, content: what in the episode connects it to the risk. " + CONTENT + " why: one sentence.\n"
+
         "Schema: {\"relevant\":bool,\"confidence\":0-1,\"radar\":int|null,\"touches\":[str],\"why\":str,\"content\":{...}|null}",
         TriageOut, "fast"),
-    "episode.assess": Prompt("episode.assess", "10", ANALYST,
+    "episode.assess": Prompt("episode.assess", "11", ANALYST,
         "Assess the episode against the risk and the hypotheses held about it (episode -> signal -> hypothesis -> risk).\n"
         "- signal: if both INPUT signal and detected_signal are null, articulate what in the episode connects it to the risk (or to the "
         "given hypothesis) as signal content; otherwise return null. " + CONTENT + "\n"
@@ -350,7 +360,7 @@ PROMPTS: dict[str, Prompt] = {
         "a broader trend), restatements of a held one (give its verdict instead), rejected claims (never restate them), and ordinary "
         "explanations (normal, routine, benign: those are baselines).\n"
         "  - Every claim (new or revised) states ONE mechanism. No hedged lists ('e.g. temperature, humidity or contamination'), no "
-        "'X or Y': pick the mechanism the evidence shows; a different one is a separate hypothesis.\n"
+        "'X or Y': pick the mechanism the evidence shows; a different one is a separate hypothesis. " + CLAIM_RULE + "\n"
         "  - If `pointed` is true (the analyst pointed the episode at this risk) and the episode bears on the risk at all, return at "
         "least one supporting held or new hypothesis: a weak one is fine, standing will say how weak.\n"
         "- For every hypothesis the episode supports (given, held or new): rationale 2-4 sentences from the episode via the hypothesis "
@@ -364,8 +374,10 @@ PROMPTS: dict[str, Prompt] = {
         "only for ordinary explanations none of them covers, at most `max_new_baselines` (1 if it has listed baselines). Baseline fit: "
         "how well the episode supports that ordinary explanation (a named benign role or stated purpose raises it; concealment, "
         "repetition, anonymity, tooling lower it). Use precedents (confirmed past trajectories) for consistency.\n"
-        "- For a hypothesis the episode weakens: fit = how consistent the episode still is with it (low), rationale 1-2 sentences, "
-        "no baselines.\n"
+        "- For a hypothesis the episode weakens: fit = how consistent the hypothesis still is with the episode, on this scale: "
+        "0-0.1 the episode rules its mechanism out (a decisive inconsistency: the mechanism cannot have worked as claimed); "
+        "0.2-0.4 clearly less likely; 0.5-0.7 slightly less likely (it cuts against a detail, or a different cause is shown "
+        "at work only in part). Rationale 1-2 sentences, no baselines.\n"
         "- Never leave these out: every new hypothesis and every held or given one the episode supports carries fit (above 0), reach "
         "and baselines (and a rationale); every one it weakens carries fit (and a rationale). An answer without them is sent back.\n"
         "- relevant: false only if the episode bears on nothing here.\n"
@@ -376,15 +388,15 @@ PROMPTS: dict[str, Prompt] = {
         "\"new\":[{\"claim\":str,\"entities\":[str],\"fit\":0-1,\"reach\":0-1,\"rationale\":str,\"missing\":[str],\"baselines\":B}]} where "
         "B = {\"assessed\":[{\"baseline_id\":str,\"fit\":0-1,\"ordinary_outcome\":str,\"rationale\":str}],"
         "\"new\":[{\"claim\":str,\"ordinary_outcome\":str,\"rationale\":str,\"fit\":0-1}]}", AssessOut, "reasoning"),
-    "hypothesis.sharpen": Prompt("hypothesis.sharpen", "1", ANALYST,
+    "hypothesis.sharpen": Prompt("hypothesis.sharpen", "2", ANALYST,
         "A hypothesis has gathered several supporting facts; the last one is new. Read the claim and the facts together and ask: do "
         "they show the mechanism more specifically than the claim states (who or what is involved, through which route, by which "
         "means), or show that it works differently? A vague claim ('a chemical leak near Mill Road', 'a vulnerability in the "
         "software') usually can be sharpened once several facts are in. If so, write the sharper claim: ONE mechanism, naming the "
-        "actors, systems, routes and means the facts show, and nothing the facts do not support. If the claim already says what the "
-        "facts show, return null. why: one sentence naming the facts that make it sharper. "
+        "actors, systems, routes and means the facts show, and nothing the facts do not support. " + CLAIM_RULE + " If the claim "
+        "already says what the facts show, return null. why: one sentence naming the facts that make it sharper. "
         "Schema: {\"sharper_claim\":str|null,\"why\":str}", SharpenOut, "reasoning"),
-    "hypothesis.join": Prompt("hypothesis.join", "1", ANALYST,
+    "hypothesis.join": Prompt("hypothesis.join", "2", ANALYST,
         "Facts on file each support a different hypothesis about the same risk; the last fact is new. Weak signals rarely point at "
         "one mechanism each: they are often links of ONE chain (a delivery leaves a door open, warm air overloads a compressor, a "
         "logger drops out) or several traces of one cause. Read the facts together and ask: is there ONE mechanism, possibly a "
@@ -393,7 +405,7 @@ PROMPTS: dict[str, Prompt] = {
         "systems, places, times and means the facts show, and nothing they do not; it must make the risk more likely. Not a join: "
         "a list or summary of the hypotheses ('equipment and procedural failures'), a generalisation ('poor maintenance'), a "
         "restatement of one hypothesis, or a coincidence the facts do not tie (same night is not enough without a route from one "
-        "to the other). If no such mechanism exists, return claim null. facts: the indices of the facts it explains (the new one "
+        "to the other). " + CLAIM_RULE + " If no such mechanism exists, return claim null. facts: the indices of the facts it explains (the new one "
         "included). why: one sentence on what ties them. Schema: {\"claim\":str|null,\"facts\":[int],\"why\":str}", JoinOut, "reasoning"),
     "standing.judge": Prompt("standing.judge", "9", ANALYST,
         "For each hypothesis listed, judge its standing: how well it is supported, against its ordinary explanations (baselines), by "

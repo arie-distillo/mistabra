@@ -117,13 +117,14 @@ def markdown(reports: list[dict]) -> str:
     for r in reports[0].get("scenarios", []):     # how the facts were filed: the hypotheses at the end of each missing-hypothesis case
         if r.get("kind") != "miss" or r.get("control"):
             continue
-        hs = sorted(r["hypotheses"].items(), key=lambda kv: -(kv[1].get("standing") or 0))
+        hs = sorted(((k, h) for k, h in r["hypotheses"].items() if h.get("status") != "superseded"), key=lambda kv: -(kv[1].get("standing") or 0))
+        gone = sum(1 for h in r["hypotheses"].values() if h.get("status") == "superseded")
         out += ["", f"### {r['id']}: hypotheses at the end", "", "| Id | By | Joins | Facts | Standing | Claim |", "| --- | --- | --- | --- | --- | --- |"]
         out += [f"| {hid} | {h['author']} | {', '.join(h.get('joins') or []) or ''}{(' refines ' + h['refines']) if h.get('refines') else ''} | "
                 f"{', '.join(x.split('-')[-1] for x in h.get('facts') or [])} | {h.get('standing') if h.get('standing') is None else round(h['standing'], 3)} | "
                 f"{h['claim'][:110]} |" for hid, h in hs]
         looked = sum(len(s.get("lookback") or []) for s in r["steps"])
-        out.append(f"\nLook-back re-reads kept: {looked}. Model calls per step: "
+        out.append(f"\nSuperseded by their refinement (not shown): {gone}. Look-back re-reads kept: {looked}. Model calls per step: "
                    + ", ".join(f"{s['label']} {s['calls']}" for s in r["steps"]))
     out += ["", "## ACH cases (R1)", ""]
     for c in m["R1_ach"]["cases"]:

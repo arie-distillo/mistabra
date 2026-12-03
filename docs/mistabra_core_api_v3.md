@@ -217,6 +217,11 @@ episode is returned as a trajectory to that hypothesis with `stance: weakens` an
 and standing weighs it as evidence against the hypothesis. Without this, counter-evidence would be judged irrelevant and dropped,
 and a hypothesis could only ever gain standing.
 
+How much a weakening episode takes away depends on how strongly it contradicts the hypothesis (v3.6). Its `fit` says how
+consistent the hypothesis still is: 0–0.1 rules the mechanism out (a decisive inconsistency, as in ACH), 0.2–0.4 makes it
+clearly less likely, 0.5–0.7 only cuts against a detail. The reference noisy-OR keeps `1 − weight × (1 − fit)²` of the
+standing per weakening trajectory: a confirmed decisive one eliminates, a mild proposed one costs a few percent.
+
 ### 5.2b Anchored standing and refinement (v3.2)
 
 - **Anchored standing.** A hypothesis in the operational context may carry `standing`: the value the layer last reported for
@@ -228,6 +233,11 @@ and a hypothesis could only ever gain standing.
   matters — not merely more detail — the layer articulates the corrected mechanism as a new hypothesis with `refines` set to
   the held one's id, and still gives the held one its own verdict. Both are returned; the other layer may keep both, or retire
   the held one. A stored hypothesis keeps `refines` so the lineage is visible.
+- **Supersession (v3.6).** The reference Casebook retires the layer's own hypothesis when it is refined: the parent gets status
+  `superseded` (recorded as a decision by `mistabra`) and is no longer held, joined or shown; a claim that restates it lands on
+  its refinement. An analyst's hypothesis is never retired by the layer and stays held beside its refinement. A refinement
+  counts the trajectories of its whole lineage. Keeping every version held had produced chains of near-identical claims (14 in
+  one case) that joins then combined again. Joins never combine a hypothesis with its own lineage.
 - **Sharpening.** Once a held hypothesis has `sharpen_after` (3) supporting facts including this episode, and has no
   refinement yet, the layer asks one question: do the facts together show a more specific mechanism than the claim states?
   A sharper claim is returned as a refinement. A refinement's standing counts its parent's trajectories as well as its own:

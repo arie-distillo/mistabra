@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .llm import Gateway, LLMAuthError, LLMError, Recorder, make_backend
 from .llm.prompts import BaselinesOut, GivenUnrelated
-from .scoring import score_margin, noisy_or, score_from, uses, weight_of
+from .scoring import score_margin, noisy_or, score_from, uses, weaken_factor, weight_of
 from .settings import Settings
 from .types import (AssessedTrajectory, Assessment, AssessmentGroup, Episode, Hypothesis, HypothesisDraft, HypothesisRef,
                     MissionContext, OperationalContext, Provenance, Risk, RiskRef, SignalContent, SignalOut, Standing,
@@ -185,6 +185,7 @@ class Core:
         ctx = self._snippets(mission, ep.text + " " + risk.text, 4)
         known = {h.id: h for h in op.primaries(risk.id, include_rejected=True)}
         held = [h for h in known.values() if given_h is None or h.id != given_h.id]
+        retired = {_norm(h.claim) for h in op.hypotheses if h.risk_id == risk.id and h.status == "superseded"}   # v0.7
         run.saw(*held)
 
         # 1. triage → signal
@@ -242,9 +243,9 @@ class Core:
                                   status=given_h.status) if given_h else HypothesisRef(origin="given", claim=given_claim, entities=tuple(v.entities)))
             entries.append(_Entry(href, "neutral" if v.stance == "unrelated" else v.stance, v))   # the analyst asked: always answered
             if given_h is not None:   # a held hypothesis given with an episode (the other layer's look-back, too) may be sharpened
-                entries += self._sharpen(op, ep, risk, known, entries, {_norm(given_h.claim)}, run)
+                entries += self._sharpen(op, ep, risk, known, entries, {_norm(given_h.claim), *retired}, run)
         else:
-            seen = set()
+            seen = set(retired)   # a superseded claim is never articulated again (its refinement holds it)
             for v in out.stored:
                 h = known.get(v.hypothesis_id)
                 if h is None or v.stance == "unrelated" or h.id in seen:
@@ -331,7 +332,7 @@ class Core:
             h = known.get(e.href.id or "")
             if h is None or e.stance != "supports" or h.id in refined or h.status == "rejected":
                 continue
-            pool = op.attached(h.id) + (op.attached(h.refines) if h.refines else [])   # a refinement counts what it inherited
+            pool = op.attached(h.id) + [t for a in op.ancestors(h.id) for t in op.attached(a.id)]   # a refinement counts what it inherited
             facts = list({t.episode_id: t for t in pool if t.stance == "supports" and t.status != "rejected" and t.episode_id != ep.id}.values())
             if len(facts) + 1 >= self.settings.sharpen_after:
                 cands.append((e, h, facts))
@@ -389,7 +390,8 @@ class Core:
         if not claim or len(facts) not in idx or _norm(claim) in seen or any(_norm(claim) == _norm(k.claim) for k in known.values()):
             return []
         joined = sorted({owners[i] for i in idx if i < len(facts)} | ({e0.href.id} if e0.href.id else set()))
-        if len(set(joined) | ({None} if not e0.href.id else set())) < 2:
+        roots = {(op.ancestors(j) or [known.get(j) or op.hypothesis(j)])[-1].id for j in joined}   # v0.7: one lineage is not a join
+        if len(roots | ({None} if not e0.href.id else set())) < 2:
             return []
         evidence = [f"(supports) {facts[i]['fact']}" for i in idx if i < len(facts)]
         v = self.gw.call("episode.assess", {**assess_in, "given_hypothesis": {"claim": claim, "evidence": evidence, "baselines": []},
@@ -462,8 +464,13 @@ class Core:
         own = op.attached(href.id) if href.id else []
         h = op.hypothesis(href.id) if href.id else None
         parent = href.refines or (h.refines if h is not None else None)
-        mine = {t.episode_id for t in own}
-        inherited = [t for t in op.attached(parent) if t.episode_id not in mine] if parent else []
+        line = ([op.hypothesis(parent)] + op.ancestors(parent)) if parent and op.hypothesis(parent) else []   # v0.7: the whole lineage
+        mine, inherited = {t.episode_id for t in own}, []
+        for a in line:
+            for t in op.attached(a.id):
+                if t.episode_id not in mine:
+                    mine.add(t.episode_id)
+                    inherited.append(t)
         attached = (inherited + list(own))[-self.settings.max_attached:]
         attached = [t for t in attached if t.episode_id != ti.episode.id]   # re-assessing an episode replaces its own trajectory
         run.saw(*attached)
@@ -508,7 +515,7 @@ class Core:
             if t.stance == "neutral":    # the episode does not bear on the hypothesis: standing unchanged
                 value = before
             elif t.stance == "weakens":    # the judge must lower it; if it did not, damp like the noisy-OR baseline does
-                value = value if value < before else round(before * (1 - 0.5 * th["weight"]), 3)
+                value = value if value < before else round(before * weaken_factor(th["weight"], th.get("fit")), 3)
             else:
                 value = max(value, before)
             res.append(Standing(value=value, without=before, delta=round(value - before, 3), used=uses(it + [th]), rationale=why))

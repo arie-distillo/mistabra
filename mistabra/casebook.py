@@ -168,7 +168,7 @@ class Casebook:
             i = self._find(hid)
             h = self.hyps[i]
             attached = [t for t in self.trs if t.hypothesis_id == hid and t.role == "primary"][-st.max_attached:]
-            items = [{"stance": t.stance, "score": t.score, "weight": weight_of(t.status, st.proposed_weight)} for t in attached]
+            items = [{"stance": t.stance, "score": t.score, "fit": t.fit, "weight": weight_of(t.status, st.proposed_weight)} for t in attached]
             value = noisy_or(items)
             if not any(t.status == "confirmed" for t in attached):
                 value = min(value, st.unconfirmed_cap)
@@ -233,7 +233,8 @@ class Casebook:
         for h in new:
             if self.lookback_budget is not None and self.lookback_budget <= 0:
                 break
-            mine = {t.episode_id for t in self.trs if t.hypothesis_id == h.id and t.role == "primary"}
+            line = {h.id} | {a.id for a in self.op.ancestors(h.id)}   # inherited facts need no re-reading (v0.7)
+            mine = {t.episode_id for t in self.trs if t.hypothesis_id in line and t.role == "primary"}
             cands = [{"episode": e.model_dump(mode="json")} for e in self.episodes() if e.id not in mine][-self.window:]
             if not cands:
                 continue
@@ -306,14 +307,40 @@ class Casebook:
             return ref.id
         same = next((h for h in self.hyps if h.risk_id == risk_id and h.role == role and _norm(h.claim) == _norm(ref.claim)), None)
         if same:
-            return same.id
+            return self._live(same).id
         given = ref.origin == "given"
         hid = self._next("B" if role == "baseline" else ("H" if given else "N"))
         self.hyps.append(Hypothesis(id=hid, risk_id=risk_id, claim=ref.claim, entities=ref.entities, author="analyst" if given else "system",
                                     role=role, is_lambda=lam and role == "primary",
                                     status="open" if given else "proposed", baseline_of=(baseline_of,) if baseline_of else (),
                                     refines=ref.refines, joins=ref.joins))
+        if role == "primary" and ref.refines:
+            self._supersede(ref.refines, hid)
         return hid
+
+    def _supersede(self, parent_id: str, child_id: str) -> None:
+        """v0.7: Mistabra's own hypothesis gives way to its sharper version. Keeping both left the case with chains of
+        near-identical claims (up to 14 in one testbed case, seven tied at the cap) that joins then combined again. The
+        refinement inherits the parent's evidence, the parent stays in the record (status superseded, with a decision).
+        An analyst's hypothesis is never retired by the layer: it stays held beside its refinement."""
+        i = self._find(parent_id)
+        p = self.hyps[i]
+        if p.author != "system" or p.status not in ("proposed", "open"):
+            return
+        self.hyps[i] = p.model_copy(update={"status": "superseded", "version": p.version + 1})
+        self._decide("hypothesis", parent_id, "superseded", "mistabra", f"refined by {child_id}", previous=p.status,
+                     extra={"by_hypothesis": child_id})
+
+    def _live(self, h: Hypothesis) -> Hypothesis:
+        """A superseded hypothesis's current form: its latest live refinement (itself if none)."""
+        for _ in range(20):
+            if h.status != "superseded":
+                return h
+            nxt = next((x for x in self.hyps if x.refines == h.id and x.role == "primary"), None)
+            if nxt is None:
+                return h
+            h = nxt
+        return h
 
     # ================================================================ analyst decisions
     def confirm(self, trajectory_id: str, *, by: str | None = None, note: str = "") -> None:

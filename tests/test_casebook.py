@@ -209,3 +209,22 @@ def test_look_back_offers_episodes_that_already_support_another_hypothesis(missi
     hid = case.add_hypothesis("Someone is mapping homes on Elm Street", risk="attack")
     case.look_back(hid)
     assert offered and any(HOUSE[:30] in t for t in offered[-1])
+
+
+def test_a_refinement_supersedes_the_layers_own_hypothesis_not_the_analysts(mission):
+    """v0.7: Mistabra's own hypothesis gives way to its sharper version; an analyst's stays held beside it."""
+    from mistabra.core.types import HypothesisRef
+    case = _case(mission)
+    with case._lock:
+        n1 = case._hyp_id(HypothesisRef(origin="articulated", claim="A leak near Mill Road"), "attack", "primary")
+        n2 = case._hyp_id(HypothesisRef(origin="articulated", claim="The plant's failed backflow preventer", refines=n1), "attack", "primary")
+        # the superseded claim, articulated again, lands on its refinement
+        again = case._hyp_id(HypothesisRef(origin="articulated", claim="A leak near Mill Road"), "attack", "primary")
+    assert case.hypothesis(n1).status == "superseded" and again == n2
+    assert n1 not in {h.id for h in case.op.primaries("attack")}
+    assert case.decisions[-1]["status"] == "superseded" and case.decisions[-1]["by"] == "mistabra"
+    hid = case.add_hypothesis("Someone is mapping homes on Elm Street", risk="attack")
+    with case._lock:
+        case._hyp_id(HypothesisRef(origin="articulated", claim="A named group maps Elm Street homes", refines=hid), "attack", "primary")
+    assert case.hypothesis(hid).status == "open"
+    assert [a.id for a in case.op.ancestors(n2)] == [n1]

@@ -68,7 +68,7 @@ class Episode(Frozen):
 
 
 # ---------------------------------------------------------------- operational context
-HypothesisStatus = Literal["proposed", "open", "supported", "rejected"]
+HypothesisStatus = Literal["proposed", "open", "supported", "rejected", "superseded"]   # superseded (v0.7): by its refinement
 TrajectoryStatus = Literal["proposed", "confirmed", "rejected"]
 
 
@@ -126,8 +126,20 @@ class OperationalContext(Frozen):
         return next((h for h in self.hypotheses if h.id == hid), None)
 
     def primaries(self, risk_id: str, *, include_rejected: bool = False) -> list[Hypothesis]:
-        return [h for h in self.hypotheses if h.risk_id == risk_id and h.role == "primary"
+        """The primary hypotheses under a risk. Superseded ones (replaced by their refinement, v0.7) are never held."""
+        return [h for h in self.hypotheses if h.risk_id == risk_id and h.role == "primary" and h.status != "superseded"
                 and (include_rejected or h.status != "rejected")]
+
+    def ancestors(self, hid: str | None) -> list[Hypothesis]:
+        """The hypotheses a refinement descends from, nearest first (a refinement inherits their evidence)."""
+        out, seen = [], set()
+        h = self.hypothesis(hid) if hid else None
+        while h is not None and h.refines and h.refines not in seen and len(out) < 20:
+            seen.add(h.refines)
+            h = self.hypothesis(h.refines)
+            if h is not None:
+                out.append(h)
+        return out
 
     def baselines_of(self, hid: str) -> list[Hypothesis]:
         return [h for h in self.hypotheses if h.role == "baseline" and hid in h.baseline_of and h.status != "rejected"]

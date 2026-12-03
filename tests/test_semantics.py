@@ -193,7 +193,18 @@ def test_judge_that_ignores_counter_evidence_is_damped(mission, op):
     ctx = op.model_copy(update={"trajectories": (traj("c1", "H_elm", 0.6, "confirmed"),)})
     over = {**WEAKENS, "standing.judge": _judge(lambda h: (0.6, 0.6))}   # the judge does not lower it
     s = make_core(over).assess(mission, ctx, TrajectoryInput(episode=ep(HOUSE, eid="new"), risk="attack")).groups[0].standing
-    assert s.without == 0.6 and s.value == 0.45            # damped by half its weight (proposed: 0.5)
+    assert s.without == 0.6 and s.value == 0.357           # near-decisive (fit 0.1): damped by 0.5 x 0.81 (v0.7)
+
+
+def test_weakening_counts_by_how_strongly_it_contradicts():
+    from mistabra.core.scoring import noisy_or, weaken_factor
+    assert weaken_factor(1.0, 0.0) == 0.0                   # a confirmed decisive inconsistency eliminates
+    assert weaken_factor(0.5, 0.05) < weaken_factor(0.5, 0.3) < weaken_factor(0.5, 0.6) < 1.0
+    sup = [{"stance": "supports", "score": 0.8, "weight": 0.5}]
+    mild = [{"stance": "weakens", "score": 0.0, "fit": 0.6, "weight": 0.5}] * 6
+    decisive = [{"stance": "weakens", "score": 0.0, "fit": 0.0, "weight": 1.0}]
+    assert noisy_or(sup + mild) > 0.2                       # six mild remarks do not bury a well-supported hypothesis
+    assert noisy_or(sup + decisive) == 0.0
 
 
 def test_supporting_episode_never_lowers_standing(mission, op):

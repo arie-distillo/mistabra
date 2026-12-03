@@ -37,14 +37,25 @@ def weight_of(status: str, proposed_weight: float) -> float:
     return STATUS_WEIGHT.get(status, proposed_weight)
 
 
+def weaken_factor(weight: float, fit: float | None) -> float:
+    """What a weakening trajectory leaves of a standing (v0.7). Its `fit` says how consistent the hypothesis still is:
+    0-0.1 rules the mechanism out (a decisive inconsistency), 0.5-0.7 only cuts against a detail. Before, every weakening
+    took the same quarter (half if confirmed), so six mild ones buried a hypothesis the CCTV supported at 0.8 (burnt
+    bread: 0.07) while a decisive one could do no more. Now a decisive one takes up to the trajectory's weight in full and
+    a mild one little. Without a fit: as before."""
+    c = 0.5 if fit is None else (1.0 - max(0.0, min(1.0, fit))) ** 2
+    return 1.0 - max(0.0, min(1.0, weight)) * c
+
+
 def noisy_or(items: list[dict]) -> float:
-    """Supporting trajectories accumulate; each weakening one removes up to half of what was accumulated."""
+    """Supporting trajectories accumulate; each weakening one removes a share of what was accumulated, by how strongly it
+    contradicts the hypothesis (see weaken_factor)."""
     p, damp = 1.0, 1.0
     for t in items:
         if t.get("stance") == "neutral":
             continue
         if t.get("stance") == "weakens":
-            damp *= 1.0 - 0.5 * t["weight"]
+            damp *= weaken_factor(t["weight"], t.get("fit"))
         else:
             p *= 1.0 - max(0.0, min(1.0, t["weight"] * t["score"]))
     return round((1.0 - p) * damp, 3)

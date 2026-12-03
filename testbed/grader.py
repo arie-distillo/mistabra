@@ -25,30 +25,31 @@ class GradesOut(Out):
     grades: list[Grade] = Field(default_factory=list)
 
 
-GRADE = Prompt("grade.same_hypothesis", "1",
+GRADE = Prompt("grade.same_hypothesis", "2",
                "You grade an analysis system against an answer key. You are strict about mechanism and lenient about wording.",
                "The answer key states the hypothesis a case expects (with acceptable alternatives). For each candidate hypothesis, grade "
                "whether it states the SAME causal mechanism as the key (same actors/systems and the same way the outcome comes about; "
                "wording, detail and level of specificity may differ as long as the mechanism is unmistakably the same), a PARTIAL one "
                "(the right area or a necessary part of the mechanism, but missing or changing its core), or a DIFFERENT one. "
-               "why: one short sentence. Schema: {\"grades\":[{\"index\":int,\"grade\":\"same\"|\"partial\"|\"different\",\"why\":str}]}",
+               "If a `decoy` is given, it describes a near miss the case plants on purpose: a candidate built on the decoy is DIFFERENT, "
+               "however close its wording is to the key. why: one short sentence. Schema: {\"grades\":[{\"index\":int,\"grade\":\"same\"|\"partial\"|\"different\",\"why\":str}]}",
                GradesOut, "reasoning")
 
 
 def lexical(threshold: float = 0.2):
     from .metrics import jaccard
 
-    def grade(expected: list[str], claims: list[str]) -> list[str]:
+    def grade(expected: list[str], claims: list[str], decoy: str | None = None) -> list[str]:
         return ["same" if max((jaccard(c, e) for e in expected), default=0) >= threshold else "different" for c in claims]
     return grade
 
 
 def model(gateway):
-    def grade(expected: list[str], claims: list[str]) -> list[str]:
+    def grade(expected: list[str], claims: list[str], decoy: str | None = None) -> list[str]:
         if not claims:
             return []
-        out = gateway.call(GRADE.id, {"answer_key": expected, "candidates": [{"index": i, "claim": c} for i, c in enumerate(claims)]},
-                           prompt=GRADE)
+        out = gateway.call(GRADE.id, {"answer_key": expected, **({"decoy": decoy} if decoy else {}),
+                                      "candidates": [{"index": i, "claim": c} for i, c in enumerate(claims)]}, prompt=GRADE)
         got = {g.index: g.grade for g in out.grades}
         return [got.get(i, "different") for i in range(len(claims))]
     return grade

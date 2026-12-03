@@ -162,7 +162,8 @@ def from_phase1(path: Path) -> list[Scenario]:
             out.append(Scenario(id=cid, title=f"missing hypothesis ({domain})", kind="miss", control=c.get("control", False),
                                 mission=MissionContext(version=f"{cid}-1", risks=(risk,)), operational=OperationalContext(hypotheses=hyps),
                                 steps=steps, final={"missing": gt.get("missing_hypothesis"), "alternatives": gt.get("missing_hypothesis_alternatives", []),
-                                                    "cluster": [f"{cid}-{x}" for x in gt.get("cluster_members", [])]},
+                                                    "cluster": [f"{cid}-{x}" for x in gt.get("cluster_members", [])],
+                                                    "decoy": c.get("note") if c.get("adversarial") else None},
                                 note="Data points in order, pattern 1, with the given hypotheses stored."))
     return out
 

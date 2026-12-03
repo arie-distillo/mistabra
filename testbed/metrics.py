@@ -140,18 +140,26 @@ def a2_missing(results: list[ScenarioResult], established: float = 0.5, grade=No
     for res in results:
         if res.kind == "miss":
             targets = [t for t in [res.final.get("missing"), *res.final.get("alternatives", [])] if t]
-            lam = [h for h in res.hypotheses.values() if h["author"] == "system"]   # Mistabra's own new hypotheses
+            lam = [h for h in res.hypotheses.values() if h["author"] == "system" and h.get("status") != "superseded"]   # Mistabra's own, live
             if res.control:
-                # sharpening the analyst's own hypothesis (a refinement whose root is analyst-given) is not a new cause
+                # not a new cause: sharpening the analyst's own hypothesis (a refinement whose root is analyst-given), or a
+                # join of the analyst's hypotheses (and their refinements) into one chain (v0.7)
                 def root(h, hops=0):
                     parent = res.hypotheses.get(h.get("refines") or "")
                     return root(parent, hops + 1) if parent is not None and hops < 10 else h
-                fa = [h for h in lam if (h["standing"] or 0) >= established and root(h)["author"] != "analyst"]
+
+                def analysts(h, hops=0):
+                    r = root(h)
+                    if r["author"] == "analyst":
+                        return True
+                    js = [res.hypotheses[j] for j in r.get("joins") or [] if j in res.hypotheses]
+                    return bool(js) and hops < 10 and all(analysts(j, hops + 1) for j in js)
+                fa = [h for h in lam if (h["standing"] or 0) >= established and not analysts(h)]
                 false_alarm.append(bool(fa))
                 if fa:
                     fails.append(f"{res.id} (control): a new hypothesis was established: {fa[0]['claim']}")
             else:
-                grades = grade(targets, [h["claim"] for h in lam]) if lam else []
+                grades = grade(targets, [h["claim"] for h in lam], res.final.get("decoy")) if lam else []
                 scored = sorted(zip(lam, grades), key=lambda x: (rank[x[1]], x[0]["standing"] or 0), reverse=True)
                 best, g = scored[0] if scored else (None, "different")
                 ok = g == "same"
