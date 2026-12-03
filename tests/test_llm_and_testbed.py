@@ -466,3 +466,27 @@ def test_a_log_variable_may_name_a_folder_one_file_per_run(tmp_path, monkeypatch
     s = Settings.from_env()
     assert s.call_log.parent == tmp_path / "logs" and s.call_log.name.startswith("calls-") and s.call_log.suffix == ".jsonl"
     assert s.failure_log == tmp_path / "f.jsonl"            # a file name: appended to, as before
+
+
+def test_verdict_branches_share_one_key_order_with_stance_first():
+    """v0.6.5: grammar-constrained providers keep the schema's key order and pick a union branch by the first key where
+    branches differ. Every verdict branch must start with the stance and list the same keys in the same order, or some
+    stance becomes unreachable (on 2026-12-03 no 'supports' could be produced at all)."""
+    from mistabra.core.llm.prompts import AssessOut
+    defs = AssessOut.model_json_schema()["$defs"]
+    for group in (("GivenSupports", "GivenWeakens", "GivenUnrelated"), ("StoredSupports", "StoredWeakens", "StoredUnrelated")):
+        orders = {tuple(defs[n]["properties"]) for n in group}
+        assert len(orders) == 1, orders
+        assert next(iter(orders))[0] == "stance"
+        assert all("stance" in defs[n]["required"] for n in group)
+
+
+def test_supports_written_stance_first_parses_as_supports():
+    from mistabra.core.llm.prompts import AssessOut
+    a = AssessOut.model_validate({"relevant": True, "given": {
+        "stance": "supports", "fit": 0.9, "reach": 0.8, "rationale": "The reading confirms the breach.",
+        "baselines": {"new": [{"claim": "faulty sensor", "ordinary_outcome": "no breach", "rationale": "possible", "fit": 0.3}]}},
+        "stored": [{"stance": "supports", "hypothesis_id": "N1", "confidence": 0.8, "fit": 0.7, "reach": 0.5,
+                    "rationale": "Same mechanism.", "baselines": {"new": [{"claim": "x", "ordinary_outcome": "y",
+                                                                          "rationale": "z", "fit": 0.2}]}}]})
+    assert a.given.stance == "supports" and a.stored[0].stance == "supports"

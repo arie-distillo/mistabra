@@ -138,9 +138,9 @@ def _has_baselines(a, stance: str):
 class _Supports(Out):
     fit: float = Field(gt=0, le=1, description="how well the hypothesis explains the episode, above 0")
     reach: float = Field(ge=0, le=1, description="how far toward the risk the episode reaches")
-    baselines: BaselinesOut = Field(description="the ordinary explanations weighed: the listed ones assessed, and/or new ones")
     rationale: str = ""
     missing: list[str] = Field(default_factory=list)
+    baselines: BaselinesOut = Field(description="the ordinary explanations weighed: the listed ones assessed, and/or new ones")
 
     @model_validator(mode="after")
     def _check(self):
@@ -166,8 +166,21 @@ class _Unrelated(Out):
     baselines: BaselinesOut = Field(default_factory=BaselinesOut)
 
 
-class _Stored(Out):
+# v0.6.5: the stance comes first, and every branch lists the same keys in the same order. Providers that decode a tool
+# call under the schema's grammar (OpenRouter routes Qwen to some) keep the schema's key order and choose the branch of
+# the union by the first key where branches differ. With the stance last and the supporting branch ordering `baselines`
+# before `rationale`, a model that wrote its rationale after `reach` (as the prompt reads) was already inside the
+# weakens/unrelated branches, so it could never answer "supports": in the 2026-12-03 run 320 verdicts carried a
+# supporting fit, reach and rationale ("directly confirms") under stance "unrelated", and not one "supports" came back.
+class _Head(Out):
+    stance: str
+
+
+class _StoredHead(_Head):
     hypothesis_id: str
+
+
+class _Stored(_StoredHead):
     confidence: float = Field(ge=0, le=1, description="0-1, that the stance is right")   # required (v0.6.3): was a silent 0.8
     revised_claim: str | None = None         # the corrected mechanism, when the evidence shows it works differently
 
@@ -184,12 +197,12 @@ class StoredUnrelated(_Unrelated, _Stored):
     stance: Literal["unrelated"]
 
 
-class _GivenBase(Out):
+class _GivenBase(_Head):
     entities: list[str] = Field(default_factory=list)
 
 
 class GivenSupports(_Supports, _GivenBase):
-    stance: Literal["supports"] = "supports"
+    stance: Literal["supports"]
 
 
 class GivenWeakens(_Weakens, _GivenBase):
@@ -302,7 +315,7 @@ PROMPTS: dict[str, Prompt] = {
         "- If relevant, content: what in the episode connects it to the risk. " + CONTENT + " why: one sentence.\n"
         "Schema: {\"relevant\":bool,\"confidence\":0-1,\"radar\":int|null,\"touches\":[str],\"why\":str,\"content\":{...}|null}",
         TriageOut, "fast"),
-    "episode.assess": Prompt("episode.assess", "9", ANALYST,
+    "episode.assess": Prompt("episode.assess", "10", ANALYST,
         "Assess the episode against the risk and the hypotheses held about it (episode -> signal -> hypothesis -> risk).\n"
         "- signal: if both INPUT signal and detected_signal are null, articulate what in the episode connects it to the risk (or to the "
         "given hypothesis) as signal content; otherwise return null. " + CONTENT + "\n"
@@ -358,7 +371,7 @@ PROMPTS: dict[str, Prompt] = {
         "- relevant: false only if the episode bears on nothing here.\n"
         "Schema: {\"relevant\":bool,\"signal\":{...}|null,"
         "\"given\":{\"stance\":\"supports\"|\"weakens\"|\"unrelated\",\"fit\":0-1,\"reach\":0-1,\"rationale\":str,\"missing\":[str],\"entities\":[str],\"baselines\":B}|null,"
-        "\"stored\":[{\"hypothesis_id\":str,\"stance\":\"supports\"|\"weakens\"|\"unrelated\",\"confidence\":0-1,\"revised_claim\":str|null,\"fit\":0-1,\"reach\":0-1,"
+        "\"stored\":[{\"stance\":\"supports\"|\"weakens\"|\"unrelated\",\"hypothesis_id\":str,\"confidence\":0-1,\"revised_claim\":str|null,\"fit\":0-1,\"reach\":0-1,"
         "\"rationale\":str,\"missing\":[str],\"baselines\":B}],"
         "\"new\":[{\"claim\":str,\"entities\":[str],\"fit\":0-1,\"reach\":0-1,\"rationale\":str,\"missing\":[str],\"baselines\":B}]} where "
         "B = {\"assessed\":[{\"baseline_id\":str,\"fit\":0-1,\"ordinary_outcome\":str,\"rationale\":str}],"
