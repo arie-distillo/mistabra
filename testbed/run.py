@@ -160,7 +160,9 @@ def main(argv=None) -> int:
     ap.add_argument("--no-lookback", action="store_true", help="do not re-submit earlier unattached episodes against new hypotheses")
     ap.add_argument("--repeat", type=int, default=1, help="independent runs (fresh cache entries after the first): run-to-run spread")
     ap.add_argument("--temperature", type=float, default=None, help="sampling temperature (default MISTABRA_TEMPERATURE or 0)")
-    ap.add_argument("--out", default=str(HERE / "reports"))
+    # in a checkout, reports go next to the testbed; in an installed copy (site-packages), to ./testbed-reports
+    default_out = HERE / "reports" if (HERE.parent / ".git").exists() else Path.cwd() / "testbed-reports"
+    ap.add_argument("--out", default=str(default_out))
     a = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):   # Windows consoles default to cp1252; never crash on a character
         try:
