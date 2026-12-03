@@ -18,7 +18,7 @@ The layer is defined by this API. Its implementation (Python library, LLM-based 
 | Assessing each trajectory against its baselines | Storing hypotheses and every trajectory raised, with status |
 | Weighing an episode together with the trajectories already attached to its hypothesis | Accepting, editing or rejecting hypotheses; confirming or rejecting trajectories |
 | Reusing stored hypotheses and baselines; matching articulated claims to them | Deciding what enters the operational context |
-| Proposing Lambda hypotheses and new baselines | Alerting, dashboards, analyst workflow, access control |
+| Proposing new hypotheses and baselines; writing the reasoning for the analyst's intuitions (Lambda) | Alerting, dashboards, analyst workflow, access control |
 | Radars, as an internal efficiency device | Audit storage and verification |
 | Provenance of every assessment | |
 
@@ -44,7 +44,7 @@ What the system and analyst currently believe. Changes during work, after almost
 
 | Item | Content |
 | --- | --- |
-| Hypotheses | `id`, `version`, `risk_id`, claim, entities, `author` (`analyst` \| `system`), `role` (`primary` \| `baseline`), `lambda` (true when the layer articulated it, section 3.4), `status` (`proposed` \| `open` \| `supported` \| `rejected`) |
+| Hypotheses | `id`, `version`, `risk_id`, claim, entities, `author` (`analyst` \| `system`), `role` (`primary` \| `baseline`), `lambda` (true when it is an analyst's intuition, section 3.4), `reason` (the analyst's, if given), `status` (`proposed` \| `open` \| `supported` \| `rejected`) |
 | Relations | `baseline_of(B, H)`: B is an ordinary explanation competing with primary H for the same observations |
 | Trajectories | every trajectory raised and kept by the other layer, in the shape of `AssessedTrajectory` (section 4.3), each with `status` (`proposed` \| `confirmed` \| `rejected`) |
 
@@ -72,18 +72,27 @@ Every signal and hypothesis in an output carries its `origin` (v3.3: was `source
 
 | Element | `given` | `predefined` | `articulated` |
 | --- | --- | --- | --- |
-| Signal | the analyst wrote it | one of the layer's radars asked for exactly this | neither — a **Lambda signal** |
-| Hypothesis | the analyst or caller named it | matched to a stored hypothesis | neither — a **Lambda hypothesis** |
+| Signal | the analyst wrote it | one of the layer's radars asked for exactly this | neither: the layer put it into words |
+| Hypothesis | the analyst or caller named it | matched to a stored hypothesis | neither: a new hypothesis the layer proposes |
 | Risk | the caller named it | always: risks are stored | never |
 
-Lambda means *articulated by the layer*: something nobody stated in advance and the layer put into words. Who triggered the call does not matter:
+**Lambda is the analyst's intuition** (v3.4, 3 December 2026; before, Lambda meant "articulated by the layer"). It marks
+what an analyst raised *without a reason*: sensed, not yet explained. Turning it into reasoning is the layer's job — the
+motto — and the element keeps the mark as the reasoning grows, so the reader sees where it came from.
 
-- A stream episode no radar matched yields a Lambda signal.
-- An analyst who submits an episode and a hypothesis without saying what connects them — sensing the link without stating it — yields a Lambda signal. The layer turns that intuition into reasoning.
-- An analyst who submits an episode and a signal without a hypothesis — "this matters, I don't know what it means" — yields a Lambda hypothesis, unless the layer matches a stored hypothesis (then the hypothesis is `predefined`; see open question 2).
-- A stream episode no stored hypothesis explains yields a Lambda hypothesis.
+- **Lambda signal** (`lambda_signal` on a trajectory): the analyst pointed this episode — gave a signal, a hypothesis or a
+  risk with it — without a `reason`. "This matters for H, I can't say why": the layer writes out the connecting signal; the
+  trajectory is a Lambda signal. "This detail is a signal, I don't know of what": the same. Naming *what* the signal is
+  without saying *why* it matters is still an intuition.
+- **Lambda hypothesis** (`is_lambda` on a stored hypothesis, `lambda_hypothesis` on a trajectory): an analyst's hypothesis
+  given without a reason, and any refinement the layer makes of one (§5.2b): sharpening an intuition does not stop it being
+  the analyst's.
+- **Not Lambda:** anything given with a reason; anything the layer raised itself — a signal it found on a stream (radar or
+  not), a new hypothesis it proposes (§5.4), a refinement of a hypothesis that is not Lambda — since the layer always
+  gives its reasoning; baselines, ever; and the other layer's look-back re-reads (`lookback: true`), which nobody pointed.
 
-Never a bare "Lambda".
+`TrajectoryInput.reason` carries the analyst's reason; when given it is passed to the model as `analyst_reason`. Never a
+bare "Lambda".
 
 ## 4. The call
 
@@ -142,8 +151,8 @@ AssessedTrajectory:
   rationale:  str                   # omitted when detail="scores"
   ordinary_outcome: str | None      # baselines only
   stance:     supports | weakens     # weakens: counter-evidence against the hypothesis (v3.1)
-  lambda_signal:     bool           # signal.origin == articulated
-  lambda_hypothesis: bool           # hypothesis.origin == articulated
+  lambda_signal:     bool           # the analyst pointed the episode without a reason (§3.4)
+  lambda_hypothesis: bool           # the hypothesis is an analyst's intuition, or a refinement of one (§3.4); never a baseline
 
 HypothesisRef:
   origin: given | predefined | articulated
@@ -196,7 +205,7 @@ Because a hypothesis is always scored against its stored baselines, its scores a
 - Trajectories are weighted by status: `confirmed` fully; `proposed` less (a documented weight below 1); `rejected` not at all — the analyst judged that episode does not support the hypothesis — but listed in `used` so the exclusion is visible.
 - `without` is the standing computed the same way but without this episode; `delta` is what this episode adds. A small `score` with a large `delta` is the signature of a weak signal that matters in combination.
 - `value` is judged as an update of `without`: a supporting trajectory never lowers standing, a weakening one never raises it (v3.1, reference implementation: the judge sees `without`; if it fails to lower standing on counter-evidence, standing is damped as in the noisy-OR baseline).
-- Standing is returned for every group, including a Lambda hypothesis (then `without` is 0 unless earlier trajectories match it).
+- Standing is returned for every group, including a new hypothesis (then `without` is 0 unless earlier trajectories match it).
 
 Two safeguards against the system talking itself into a hypothesis: `score` never uses other trajectories, and `proposed` trajectories — the layer's own unconfirmed outputs — carry reduced weight in standing.
 
@@ -253,7 +262,7 @@ is future work; until then, read them as "stronger than" / "weaker than", and th
 - For a matched or given primary, the layer uses its stored `baseline_of` hypotheses. It adds a new baseline only when the episode suggests an ordinary explanation none of the stored ones covers.
 - Rejected hypotheses are never articulated again. If the episode supports a rejected hypothesis, the group is returned with `status: rejected`, under `scope="open"` or when that hypothesis was given.
 
-### 5.4 Lambda hypotheses
+### 5.4 New hypotheses
 
 When the episode plausibly leads to an active risk and no stored primary hypothesis explains it, the layer articulates one, with its trajectory and baselines. It is a proposal; the other layer stores it with status `proposed` or discards it. Stored, it can be matched by later episodes — which is how a hypothesis no one stated accumulates support one episode at a time.
 
@@ -288,17 +297,17 @@ Feedback never calls this layer. It reaches the layer through the operational co
 
 ## 6. Examples
 
-**Stream episode, Lambda hypothesis.** Pattern 1, the spoilage risk of the quickstart (`examples/cold_store.py`). Episode: "The temperature logger in Cold Room 2 shows gaps of 40 to 90 minutes between 1 and 3 a.m. on four nights." The analyst's two hypotheses (a failing compressor, doors left open) do not explain it. One group: hypothesis `articulated` ("Cold Room 2's controller loses power at night"), score 0.35; baselines `articulated` ("the logger's battery is failing", "a scheduled defrost cycle"), fit about 0.5. Signal `predefined` (a radar for gaps or anomalies in monitoring data matched).
+**Stream episode, new hypothesis.** Pattern 1, the spoilage risk of the quickstart (`examples/cold_store.py`). Episode: "The temperature logger in Cold Room 2 shows gaps of 40 to 90 minutes between 1 and 3 a.m. on four nights." The analyst's two hypotheses (a failing compressor, doors left open) do not explain it. One group: hypothesis `articulated` ("Cold Room 2's controller loses power at night"), score 0.35; baselines `articulated` ("the logger's battery is failing", "a scheduled defrost cycle"), fit about 0.5. Signal `predefined` (a radar for gaps or anomalies in monitoring data matched). Nobody pointed it: no Lambda.
 
 **Same hypothesis, next report.** Pattern 1. "The cleaners charge their floor scrubbers from the socket by Cold Room 2's door, the only free socket on that wall." Hypothesis `predefined` (matched to the stored proposal, `match_confidence` 0.9), score 0.3; standing `without` 0.17 (the proposed logger trajectory, reduced weight), `value` 0.3, `delta` 0.13. With a third supporting fact the layer sharpens the claim: "the night cleaning crew unplugs the controller to charge their scrubbers".
 
-**Analyst senses a link — Lambda signal.** Pattern 3. Episode: "Facilities signed a new night cleaning contractor in March; the crew works from midnight to 4 a.m."; hypothesis given: "Cold Room 2's controller loses power at night". No signal given, no radar asked about contractors' hours. Signal `articulated` (actor: night cleaning crew; behaviour: works in the building at the hours of the gaps), `lambda_signal` true, score 0.3.
+**Analyst senses a link — Lambda signal.** Pattern 3. Episode: "Facilities signed a new night cleaning contractor in March; the crew works from midnight to 4 a.m."; hypothesis given: "Cold Room 2's controller loses power at night". No signal given, no radar asked about contractors' hours. Signal `articulated` (actor: night cleaning crew; behaviour: works in the building at the hours of the gaps), `lambda_signal` true (the analyst pointed it without a reason), score 0.3.
 
-**Analyst notices something — Lambda hypothesis.** Pattern 2. Episode: a supplier quote; signal given: "the same three-person board appears on two unrelated bidders". No stored hypothesis explains it. Hypothesis `articulated` ("the bidders are a single entity bidding through fronts"), `lambda_hypothesis` true.
+**Analyst notices something — Lambda signal, new hypothesis.** Pattern 2. Episode: a supplier quote; signal given: "the same three-person board appears on two unrelated bidders". No stored hypothesis explains it. Hypothesis `articulated` ("the bidders are a single entity bidding through fronts"): the layer's reasoning for the intuition, `lambda_hypothesis` false; `lambda_signal` true.
 
 **Conjunction through a shared hypothesis.** Two pattern 4 calls under the urban-flood risk. Call 1, heavy rain forecast: hypothesis `articulated` ("drainage capacity is below expected runoff"), score 0.3, standing 0.3; stored as `proposed`. Call 2, drain maintenance budget cut: hypothesis `predefined` (matched), score 0.25; standing `without` 0.3 (the proposed rain trajectory, reduced weight), `value` 0.65, `delta` 0.35.
 
-**Cluster Lambda, one episode at a time.** Stored hypotheses: expired catalyst; low mixing speed. Call 1, ventilation intake blocked by wrap: both stored hypotheses score low; a third group `articulated` ("contamination through a ventilation failure"), score 0.35. Calls 2–4 (pressure drop, dust spike, cellulose fibres) each match it; standing rises to about 0.8 by the fourth.
+**A cluster, one episode at a time.** Stored hypotheses: expired catalyst; low mixing speed. Call 1, ventilation intake blocked by wrap: both stored hypotheses score low; a third group `articulated` ("contamination through a ventilation failure"), score 0.35. Calls 2–4 (pressure drop, dust spike, cellulose fibres) each match it; standing rises to about 0.8 by the fourth.
 
 ## 7. Out of scope for v1
 
@@ -319,12 +328,12 @@ The project's case files map onto sequences of calls:
 | `episodes` | one call each, in order, with the returned trajectories kept as `proposed` |
 | `ground_truth.claims[]` verdicts and score ranges | targets for `standing.value` after the last episode |
 | `phase1_cases` `conj_*` | data points as a sequence under the stated hypothesis: no single member lowers its standing much, the completed refuting set does; `conj_ctrl_*` no such drop |
-| `phase1_cases` `miss_*` | data points as a sequence with the given hypotheses stored: the planted cluster should produce a Lambda hypothesis matching `missing_hypothesis`, whose standing rises as members arrive; `miss_ctrl_*` none |
+| `phase1_cases` `miss_*` | data points as a sequence with the given hypotheses stored: the planted cluster should produce a new hypothesis matching `missing_hypothesis`, whose standing rises as members arrive; `miss_ctrl_*` none |
 
 | Id | Measurement |
 | --- | --- |
 | A1 | Ranking and calibration of `score` against labelled bands; hard negatives low |
-| A2 | Lambda hypotheses articulated when the true explanation is absent, not in controls |
+| A2 | Missing hypotheses: a new hypothesis articulated when the true explanation is absent, not in controls; Lambda flags as expected |
 | A3 | `standing.delta` separates jointly-strong sequences from controls |
 | A4 | Matching: share of articulated claims that should have matched a stored hypothesis (false `articulated` rate); wrong matches |
 | A5 | Score stability: the same hypothesis scored on paraphrased episodes varies within a tolerance |
@@ -345,6 +354,6 @@ Each is measured first for the reference implementation against the pairwise bas
 ## 10. Open questions
 
 1. Whether a new baseline must be accepted before it is reused, or is reused as soon as the other layer stores it.
-2. Analyst gives episode and signal; the layer matches a stored hypothesis. v3 treats the hypothesis as `predefined`, so "Lambda hypothesis" always means a new hypothesis. The alternative is to treat every hypothesis the analyst did not name as Lambda.
+2. Settled in v3.4: Lambda is the analyst's intuition (§3.4). A stored hypothesis the layer matches keeps its own flag.
 3. The weight of `proposed` trajectories in standing, and whether the other layer may set it.
 4. Whether `scope="open"` should also search under risks other than the given one, or only for other hypotheses under it.

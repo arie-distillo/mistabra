@@ -11,7 +11,7 @@ it, and keeps testing it, alongside alternative hypotheses, against every new ob
 
 ## How it works: who does what
 
-![How it works: observation sources feed Mistabra, which builds trajectories tested against baselines, turns the analyst's intuitions into Lambda signals and Lambda hypotheses, and returns reasoning; the analyst sends the mission, intuitions and decisions](docs/assets/how-it-works.png)
+![How it works: observation sources feed Mistabra, which builds trajectories tested against baselines, turns the analyst's intuitions (Lambda signals and Lambda hypotheses) into reasoning; the analyst sends the mission, intuitions and decisions](docs/assets/how-it-works.png)
 
 | | The analyst | Mistabra |
 | --- | --- | --- |
@@ -24,14 +24,19 @@ Mistabra proposes; the analyst decides.
 
 ## Two key ideas
 
-**Intuition is an input.** The analyst does not need to justify an intuition before submitting it:
+**Intuition is an input.** The analyst does not need to justify an intuition before submitting it. What they raise
+without a reason is marked **Lambda**, and Mistabra writes the reasoning for it:
 
-- *"This observation matters for hypothesis H, I can't say why."* Mistabra articulates the connecting signal: a
-  **Lambda signal**.
-- *"This detail is a signal, I don't know of what."* Mistabra proposes the hypothesis behind it: a **Lambda
-  hypothesis**, when no existing one fits.
+- *"This observation matters for hypothesis H, I can't say why."* A **Lambda signal**: Mistabra articulates the signal
+  that connects them, and how strongly.
+- *"This detail is a signal, I don't know of what."* Also a **Lambda signal**: Mistabra proposes the hypothesis behind it,
+  when no existing one fits.
+- *"I suspect X."* A **Lambda hypothesis**: Mistabra re-reads earlier observations for it and weighs each against the
+  ordinary explanations.
 
-Mistabra may also raise both on its own, when an observation points somewhere nobody has looked.
+The mark stays as the reasoning grows, so a reader can always tell an analyst's hunch from what Mistabra found on its
+own. What Mistabra raises itself — a new hypothesis, a baseline — always comes with its reasoning and is never Lambda;
+nor is anything the analyst gives with a `reason`.
 
 **Every hypothesis must beat its baselines, and Mistabra writes them itself.** Weighing competing hypotheses is
 established practice, but the analyst usually chooses which alternatives to list, and the ones we don't think of are
@@ -82,7 +87,7 @@ case.ingest(Episode(id="e1", text="Compressor service found all three units with
 got = case.ingest(Episode(id="e3", text="A new night cleaning crew started in March; it works midnight to 4 a.m."),
                   hypothesis=h)
 g = got.assessment.groups[0]
-print(g.target.lambda_signal, g.target.signal, g.target.score)    # True, the signal Mistabra articulated, its score
+print(g.target.lambda_signal, g.target.signal, g.target.score)    # True (the analyst's intuition), the signal Mistabra wrote, its score
 print([b.hypothesis.claim for b in g.baselines])                  # the baselines it had to beat
 
 case.confirm(got.trajectories[0], by="analyst", note="checked the socket")   # recorded with who, when and why
@@ -131,8 +136,8 @@ A full pass over the 38 scenarios takes about 10 minutes and 400 model calls; an
 - **Synthetic evaluation.** The cases and answer keys were written by the developers. The numbers show whether a
   change helps or hurts; they do not show that the method is right on real work. A blinded evaluation with domain
   analysts has not been done yet.
-- **Intuitions are checked, not yet measured.** The tests check that an analyst's intuition produces a Lambda signal
-  or a Lambda hypothesis when it should; how often the articulated reasoning is right has not been measured.
+- **Intuitions are checked, not yet measured.** The tests check that an analyst's intuitions are marked Lambda and get
+  reasoning written for them; how often that reasoning is right has not been measured.
 - **Run-to-run variance.** Hosted models are not reproducible even at temperature 0: the same case can be solved in
   one run and missed in the next.
 - **Not probabilities.** Scores order things by strength; the bands (weak from 0.2, strong from 0.4) are a convention

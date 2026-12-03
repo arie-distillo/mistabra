@@ -153,3 +153,46 @@ def test_public_look_back_for_an_analyst_hypothesis(mission):
     assert calls and all(lb.hypothesis_id == hid or case.hypothesis(lb.hypothesis_id).refines == hid for lb in found)
     case.reject_hypothesis(hid, by="a", note="no")
     assert case.look_back(hid) == ([], [])
+
+
+# ---------------------------------------------------------------- Lambda = the analyst's intuition (v0.5)
+def test_an_analysts_hypothesis_is_lambda_unless_it_comes_with_a_reason(mission):
+    case = _case(mission)
+    hunch = case.add_hypothesis("Someone is mapping homes on Elm Street", risk="attack")
+    reasoned = case.add_hypothesis("A burglary crew is casing Elm Street", risk="burglary", reason="two break-ins there last month")
+    assert case.hypothesis(hunch).is_lambda and not case.hypothesis(reasoned).is_lambda
+    assert case.hypothesis(reasoned).reason == "two break-ins there last month"
+
+
+def test_mistabras_own_hypotheses_and_links_are_never_lambda_the_analysts_pointing_is(mission):
+    case = _case(mission)
+    stream = case.ingest(ep(HOUSE, eid="e1"))                                   # nobody pointed it
+    assert stream.created and not any(case.hypothesis(h).is_lambda for h in stream.created)
+    assert not any(t.lambda_signal for t in case.trajectories() if t.episode_id == "e1")
+    case.ingest(ep(HOUSE, eid="e2"), risk="attack")                             # "this matters for the attack risk"
+    assert all(t.lambda_signal for t in case.trajectories() if t.episode_id == "e2" and t.role == "primary")
+    explained = case.ingest(ep(HOUSE, eid="e3"), risk="attack", reason="the same car was seen at the centre")
+    assert not any(t.lambda_signal for t in case.trajectories() if t.episode_id == "e3")
+    assert not any(t.lambda_signal for t in case.trajectories() if t.role == "baseline")
+    assert explained.assessment.groups
+
+
+def test_casebooks_from_before_v05_are_relabelled_on_open(mission, tmp_path):
+    import sqlite3
+    path = tmp_path / "old.sqlite"
+    case = _case(mission, path=path)
+    h = case.add_hypothesis("Someone is mapping homes on Elm Street", risk="attack")
+    case.ingest(ep(HOUSE, eid="e1"))
+    db = sqlite3.connect(path)          # rewrite it as v0.4 stored it: Lambda = articulated by the layer, no format
+    st = {k: json.loads(v) for k, v in db.execute("SELECT key, value FROM casebook").fetchall()}
+    for x in st["hypotheses"]:
+        x["lambda"] = x["author"] == "system" and x["role"] == "primary"
+        x.pop("reason", None)
+    st.pop("format", None)
+    db.execute("DELETE FROM casebook WHERE key = 'format'")
+    db.executemany("UPDATE casebook SET value = ? WHERE key = ?", [(json.dumps(v), k) for k, v in st.items()])
+    db.commit()
+    db.close()
+    again = _case(mission, path=path)
+    assert again.hypothesis(h).is_lambda
+    assert not any(x.is_lambda for x in again.hypotheses() if x.author == "system")

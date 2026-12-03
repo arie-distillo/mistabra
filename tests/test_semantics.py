@@ -47,7 +47,7 @@ def test_low_confidence_verdict_is_not_a_match(mission, op):
 def test_new_claim_restating_a_held_one_is_that_one(mission, op):
     over = {"episode.assess": {"new": [{"claim": "homes on Elm Street are a target of hostile preparation.", "fit": 0.5, "reach": 0.3}]}}
     t = make_core(over).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0].target
-    assert t.hypothesis.origin == "predefined" and t.hypothesis.id == "H_elm" and not t.lambda_hypothesis
+    assert t.hypothesis.origin == "predefined" and t.hypothesis.id == "H_elm" and t.lambda_hypothesis   # H_elm keeps its own flag
 
 
 def test_rejected_claim_never_rearticulated(mission, op):
@@ -333,7 +333,7 @@ def test_held_hypothesis_with_enough_facts_is_sharpened_and_the_refinement_inher
     assert len(seen) == 1 and len(seen[0]["facts"]) == 3 and seen[0]["facts"][-1]["new"]
     ref = next(g for g in a.groups if g.target.hypothesis.refines == "H_elm")
     held = next(g for g in a.groups if g.target.hypothesis.id == "H_elm")
-    assert ref.target.hypothesis.origin == "articulated" and ref.target.lambda_hypothesis
+    assert ref.target.hypothesis.origin == "articulated" and ref.target.lambda_hypothesis    # refines H_elm, the analyst's intuition
     assert ref.standing.without == held.standing.without > 0          # same inherited evidence
 
 

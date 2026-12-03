@@ -1,7 +1,8 @@
 """Quality measurements over scenario results (spec v3 §8).
 
 A1  score: band accuracy, ordering constraints, hard negatives low, recall / false signals     (labelled steps)
-A2  Lambda: missing hypothesis articulated and established; none in controls; Lambda flags as expected
+A2  missing hypothesis: Mistabra's own new hypothesis matches the missing one and is established; none in controls;
+    Lambda flags (the analyst's intuitions, spec §3.4) as expected
 A3  combination: jointly-strong sequences reach high standing from weak scores; refuting sets lower standing
 A4  matching: articulated claims that should have matched a stored hypothesis
 A5  stability: score spread across paraphrases of one episode
@@ -129,7 +130,7 @@ def a1_score(results: list[ScenarioResult]) -> dict:
 
 
 # ---------------------------------------------------------------- A2
-def a2_lambda(results: list[ScenarioResult], established: float = 0.5, grade=None) -> dict:
+def a2_missing(results: list[ScenarioResult], established: float = 0.5, grade=None) -> dict:
     """`grade(expected, claims) -> ["same" | "partial" | "different", ...]`: meaning-based in live runs (testbed.grader),
     word overlap otherwise."""
     from .grader import lexical
@@ -139,7 +140,7 @@ def a2_lambda(results: list[ScenarioResult], established: float = 0.5, grade=Non
     for res in results:
         if res.kind == "miss":
             targets = [t for t in [res.final.get("missing"), *res.final.get("alternatives", [])] if t]
-            lam = [h for h in res.hypotheses.values() if h["lambda"]]
+            lam = [h for h in res.hypotheses.values() if h["author"] == "system"]   # Mistabra's own new hypotheses
             if res.control:
                 # sharpening the analyst's own hypothesis (a refinement whose root is analyst-given) is not a new cause
                 def root(h, hops=0):
@@ -148,7 +149,7 @@ def a2_lambda(results: list[ScenarioResult], established: float = 0.5, grade=Non
                 fa = [h for h in lam if (h["standing"] or 0) >= established and root(h)["author"] != "analyst"]
                 false_alarm.append(bool(fa))
                 if fa:
-                    fails.append(f"{res.id} (control): Lambda hypothesis established: {fa[0]['claim']}")
+                    fails.append(f"{res.id} (control): a new hypothesis was established: {fa[0]['claim']}")
             else:
                 grades = grade(targets, [h["claim"] for h in lam]) if lam else []
                 scored = sorted(zip(lam, grades), key=lambda x: (rank[x[1]], x[0]["standing"] or 0), reverse=True)
@@ -308,6 +309,6 @@ def e_expectations(results: list[ScenarioResult]) -> dict:
 
 
 def all_metrics(results: list[ScenarioResult], grade=None) -> dict:
-    return {"A1_score": a1_score(results), "A2_lambda": a2_lambda(results, grade=grade), "A3_combination": a3_combination(results),
+    return {"A1_score": a1_score(results), "A2_missing": a2_missing(results, grade=grade), "A3_combination": a3_combination(results),
             "A4_matching": a4_matching(results), "A5_stability": a5_stability(results), "A6_self_reinforcement": a6_self_reinforcement(results),
             "R1_ach": r1_ach(results), "E_expectations": e_expectations(results)}

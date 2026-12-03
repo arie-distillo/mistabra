@@ -7,7 +7,7 @@ What happens: eight short reports arrive one by one. Two of them contradict the 
 are fine; the doors are closed). Three others mean little alone: a new night cleaning contractor, gaps in one cold
 room's temperature log at night, and the cleaners charging their floor scrubbers from the socket next to that room's
 controller. Together they point to a cause nobody stated: the controller is being unplugged at night. Mistabra should
-weaken the analyst's hypotheses, articulate the new one (a Lambda hypothesis), and build its standing as the clues
+weaken the analyst's hypotheses, articulate the new one (a hypothesis of its own), and build its standing as the clues
 combine. The contractor report arrives before any hypothesis it supports exists; the Casebook's look-back re-reads it
 once one appears.
 """

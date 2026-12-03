@@ -1,11 +1,13 @@
 id: analyst_hunches
-title: Analyst input patterns — Lambda signals and Lambda hypotheses from the analyst's side
+title: Analyst input patterns — the analyst's intuitions (Lambda) and the reasoning Mistabra writes for them
 kind: analyst
 note: >
-  Patterns 2, 3, 5, 7 and 8 against the Community Safety mission. Checks that given elements are kept, that a link
-  the analyst senses but does not state is articulated (Lambda signal), that "this matters, I don't know why"
-  produces a Lambda hypothesis when nothing stored fits and a match when something does, and that a rejected
-  hypothesis is not proposed again.
+  Patterns 2, 3, 5, 7 and 8 against the Community Safety mission. Lambda is the analyst's intuition (spec §3.4, v0.5):
+  an episode pointed without a reason carries a Lambda signal, and the analyst's hypotheses given without a reason are
+  Lambda hypotheses; what Mistabra raises itself carries its reasoning and is never Lambda. Checks that given elements
+  are kept, that a link the analyst senses but does not state is articulated, that "this matters, I don't know why"
+  produces a new hypothesis of Mistabra's when nothing stored fits and a match when something does, that a reason
+  makes the same input not Lambda, and that a rejected hypothesis is not proposed again.
 mission:
   version: cs-hunches-1
   documents:
@@ -43,7 +45,7 @@ steps:
       credibility: 0.9
       occurred: "2026-09-02T10:00:00Z"
     signal: "The same three directors appear on two supposedly independent bidders."
-    expect: {lambda_hypothesis: true}
+    expect: {lambda_signal: true, lambda_hypothesis: false, hypothesis_origin: articulated}
   - label: elm_again
     note: pattern 2 — analyst's signal, and a stored hypothesis fits it
     episode:
@@ -52,7 +54,7 @@ steps:
       credibility: 0.8
       occurred: "2026-08-11T21:30:00Z"
     signal: "Night photography of members' homes on Elm Street from a car."
-    expect: {lambda_hypothesis: false, matches: H_elm}
+    expect: {lambda_signal: true, lambda_hypothesis: true, matches: H_elm}
   - label: full
     note: pattern 8 — the analyst's full trajectory; nothing is completed
     episode:
@@ -64,7 +66,20 @@ steps:
       content: {actor: Karl Brandt, behaviour: veiled threat naming the festival, target: Community Centre, modifiers: [explicit_intent]}
     hypothesis: H_centre
     risk: attack
-    expect: {lambda_signal: false, lambda_hypothesis: false, hypothesis_origin: given}
+    expect: {lambda_signal: true, lambda_hypothesis: true, hypothesis_origin: given}
+  - label: full_reasoned
+    note: pattern 8 with the analyst's reason — the same chain, explained, is not an intuition
+    episode:
+      text: Karl Brandt shared a photo of the Community Centre's side entrance with the caption "open house soon".
+      source: Social media monitoring
+      credibility: 0.5
+      occurred: "2026-08-13T08:00:00Z"
+    signal:
+      content: {actor: Karl Brandt, behaviour: posts an entrance of the centre with a veiled threat, target: Community Centre}
+    hypothesis: H_centre
+    risk: attack
+    reason: He named the festival as a target a day earlier; this is the entrance used on festival days.
+    expect: {lambda_signal: false, hypothesis_origin: given}
   - label: inconsistent
     note: pattern 7 — a stored hypothesis given under another risk
     episode:

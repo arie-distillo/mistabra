@@ -121,7 +121,7 @@ def run_scenario(core: Core, sc: Scenario, log=print, lookback: bool = True, win
         for st in runs:
             ts = time.perf_counter()
             try:
-                got = case.ingest(st.episode, signal=st.signal, hypothesis=st.hypothesis, risk=st.risk, scope=st.scope)
+                got = case.ingest(st.episode, signal=st.signal, hypothesis=st.hypothesis, risk=st.risk, reason=st.reason, scope=st.scope)
             except LLMOutputError as e:   # one unusable model answer costs this episode, not the whole scenario
                 log(f"  [{sc.id}] {st.label}: {e}")
                 res.steps.append(StepRec(label=st.label, episode_id=st.episode.id, pattern=0, given_hypothesis=None, groups=[],
@@ -153,7 +153,7 @@ def run_scenario(core: Core, sc: Scenario, log=print, lookback: bool = True, win
         solo = {}
         for st in sc.steps:
             a = core.assess(sc.mission, sc.operational, TrajectoryInput(episode=st.episode, signal=st.signal, hypothesis=st.hypothesis,
-                                                                         risk=st.risk), scope=st.scope)
+                                                                         risk=st.risk, reason=st.reason), scope=st.scope)
             solo[st.label] = max((g.target.score for g in a.groups if g.target.stance == "supports"), default=0.0)
         res.final["_solo_scores"] = solo
     return res

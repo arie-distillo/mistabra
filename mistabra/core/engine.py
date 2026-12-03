@@ -223,6 +223,7 @@ class Core:
             "risk_text": risk.text, "context": ctx, "pointed": pointed,
             "episode": {"text": ep.text, "source": ep.source, "credibility": ep.credibility, "occurred": ep.occurred},
             "signal": None if ti.signal is None else ({**ti.signal.content.model_dump(), "note": ti.signal.note} if ti.signal.content else {"note": ti.signal.note}),
+            **({"analyst_reason": ti.reason.strip()} if (ti.reason or "").strip() else {}),
             "detected_signal": None if signal is None or signal.origin == "given" else signal.content.model_dump(),
             "given_hypothesis": None if given_claim is None else {
                 "claim": given_claim, "evidence": evidence(given_h.id) if given_h else [],
@@ -289,6 +290,7 @@ class Core:
         # 3. targets and baselines, then one standing call for all of them
         rref = RiskRef(risk_id=risk.id, origin=risk_origin)
         built = [self._target(ep, signal, rref, e, baselines_of.get(e.href.id, []) if e.href.id else []) for e in entries]
+        built = [(t.model_copy(update=self._lambda(ti, op, t.hypothesis)), b) for t, b in built]
         items = [self._attached_items(op, ti, e.href, run) for e in entries]
         anchors = [h.standing if e.href.id and (h := op.hypothesis(e.href.id)) is not None else None for e in entries]
         standings = self._standings(ti, risk, built, items, anchors, run)
@@ -346,6 +348,23 @@ class Core:
         return out
 
     # ---------------------------------------------------------------- one target
+    @staticmethod
+    def _lambda(ti: TrajectoryInput, op: OperationalContext, href: HypothesisRef) -> dict:
+        """Lambda marks the analyst's intuition (spec §3.4): a signal when the analyst pointed the episode without a
+        reason; a hypothesis when it is an analyst's without a reason, or the layer's refinement of such a one. What the
+        layer raised itself carries its reasoning and is never Lambda; baselines never are."""
+        h = op.hypothesis(href.id) if href.id else None
+        if h is not None:
+            lam_h = h.is_lambda
+        elif href.origin == "given":                       # the analyst's new hypothesis, given with this episode
+            lam_h = ti.intuition
+        elif href.refines:                                 # a refinement inherits its parent's
+            parent = op.hypothesis(href.refines)
+            lam_h = bool(parent and parent.is_lambda)
+        else:
+            lam_h = False
+        return {"lambda_signal": ti.intuition, "lambda_hypothesis": lam_h}
+
     def _target(self, ep: Episode, signal: SignalOut, rref: RiskRef, e: "_Entry", stored_b: list[Hypothesis]):
         v = e.verdict
         bl = v.baselines if e.stance == "supports" else BaselinesOut()

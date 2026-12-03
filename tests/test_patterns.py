@@ -42,18 +42,25 @@ def test_p1_triage_sees_held_hypotheses_and_irrelevant_stops_there(mission, op):
     assert {h["id"] for h in attack["held_hypotheses"]} == {"H_elm", "H_centre", "H_worship"} and attack["radars"]
 
 
-def test_p1_lambda_signal_when_no_radar_matches(mission, op):
+def test_p1_signal_mistabra_articulates_on_a_stream_is_not_lambda(mission, op):
+    """Lambda is the analyst's intuition (v0.5): a signal the layer finds on its own, radar or not, carries its reasoning."""
     core = make_core({"episode.triage": {"relevant": True, "confidence": 0.8, "radar": None, "why": "unanticipated", "content": {"summary": "s"}}})
     a = core.assess(mission, op, TrajectoryInput(episode=ep(HOUSE)))
-    assert a.groups and all(g.target.signal.origin == "articulated" and g.target.lambda_signal for g in a.groups)
+    assert a.groups and all(g.target.signal.origin == "articulated" and not g.target.lambda_signal for g in a.groups)
 
 
-def test_p1_lambda_hypothesis_when_nothing_stored_fits(core, mission):
+def test_p1_new_hypothesis_of_mistabra_is_not_lambda(core, mission):
     from mistabra.core import OperationalContext
     a = core.assess(mission, OperationalContext(), TrajectoryInput(episode=ep(HOODED)))
     g = next(g for g in a.groups if g.target.risk.risk_id == "attack")
-    assert g.target.hypothesis.origin == "articulated" and g.target.lambda_hypothesis and g.target.hypothesis.id is None
-    assert all(b.hypothesis.origin == "articulated" and not b.lambda_hypothesis for b in g.baselines)
+    assert g.target.hypothesis.origin == "articulated" and not g.target.lambda_hypothesis and g.target.hypothesis.id is None
+    assert all(b.hypothesis.origin == "articulated" and not b.lambda_hypothesis and not b.lambda_signal for b in g.baselines)
+
+
+def test_a_held_analyst_hypothesis_without_reason_is_lambda(core, mission, op):
+    a = core.assess(mission, op, TrajectoryInput(episode=ep(HOUSE)))
+    elm = [g.target for g in a.groups if g.target.hypothesis.id == "H_elm"]
+    assert elm and elm[0].lambda_hypothesis and not elm[0].lambda_signal    # matched on a stream: no intuition about the link
 
 
 def test_p2_analyst_signal_given_hypothesis_completed(core, mission, op):
@@ -67,7 +74,8 @@ def test_p2_analyst_signal_given_hypothesis_completed(core, mission, op):
 def test_p2_matched_hypothesis_is_not_lambda(core, mission, op):
     a = core.assess(mission, op, TrajectoryInput(episode=ep(HOUSE), signal=SignalDraft(note="photographed Elm Street house"), risk="attack"))
     t = a.groups[0].target
-    assert t.hypothesis.origin == "predefined" and not t.lambda_hypothesis      # spec v3 open question 2, as decided
+    assert t.hypothesis.origin == "predefined" and t.lambda_signal               # spec v3 open question 2, as decided
+    assert t.lambda_hypothesis == op.hypothesis(t.hypothesis.id).is_lambda     # the stored hypothesis's own flag
 
 
 def test_p3_analyst_senses_link_lambda_signal(mission, op):
@@ -77,7 +85,19 @@ def test_p3_analyst_senses_link_lambda_signal(mission, op):
     t = a.groups[0].target
     assert t.hypothesis.origin == "given" and t.hypothesis.id == "H_centre"
     assert t.risk.risk_id == "attack" and t.risk.origin == "predefined"
-    assert t.signal.origin == "articulated" and t.lambda_signal and not t.lambda_hypothesis
+    assert t.signal.origin == "articulated" and t.lambda_signal and t.lambda_hypothesis   # H_centre: the analyst's, no reason
+
+
+def test_a_reason_makes_the_same_input_not_lambda(mission, op):
+    core = make_core(NO_RADAR)
+    a = core.assess(mission, op, TrajectoryInput(episode=ep(DOORS), hypothesis="H_centre", reason="side doors are how the festival is entered"))
+    assert not a.groups[0].target.lambda_signal
+
+
+def test_a_lookback_is_never_an_intuition(mission, op):
+    core = make_core(NO_RADAR)
+    a = core.assess(mission, op, TrajectoryInput(episode=ep(DOORS), hypothesis="H_centre", lookback=True))
+    assert not a.groups[0].target.lambda_signal
 
 
 def test_p3_given_hypothesis_always_one_group_even_if_irrelevant(core, mission, op):
@@ -114,7 +134,7 @@ def test_p8_full_trajectory_nothing_completed(core, mission, op):
     a = core.assess(mission, op, TrajectoryInput(episode=ep(HOODED), signal=s, hypothesis="H_centre", risk="attack"))
     t = a.groups[0].target
     assert (t.signal.origin, t.hypothesis.origin, t.risk.origin) == ("given", "given", "given")
-    assert not t.lambda_signal and not t.lambda_hypothesis and a.groups[0].inconsistency is None
+    assert t.lambda_signal and a.groups[0].inconsistency is None    # the analyst's chain, without a reason: an intuition
 
 
 def test_inconsistency_noted_not_corrected(core, mission, op):

@@ -30,6 +30,7 @@ class Step(BaseModel):
     signal: SignalDraft | None = None
     hypothesis: Union[str, HypothesisDraft, None] = None
     risk: str | None = None
+    reason: str | None = None                             # the analyst's reason for pointing the episode (then not Lambda)
     scope: str = "given"
     expect: dict[str, Any] = Field(default_factory=dict)
     after: dict[str, Any] = Field(default_factory=dict)   # analyst actions: confirm: true | reject_hypothesis: <ref>
@@ -78,7 +79,7 @@ def load_yaml(path: Path) -> Scenario:
                              risks=tuple(Risk(**r) for r in d["mission"]["risks"]))
     op = OperationalContext(hypotheses=tuple(Hypothesis(**h) for h in (d.get("operational") or {}).get("hypotheses", [])))
     steps = [Step(episode=_episode(s["episode"], i, sid), signal=_signal(s.get("signal")), hypothesis=_hyp(s.get("hypothesis")),
-                  risk=s.get("risk"), scope=s.get("scope", "given"), expect=s.get("expect") or {}, after=s.get("after") or {},
+                  risk=s.get("risk"), reason=s.get("reason"), scope=s.get("scope", "given"), expect=s.get("expect") or {}, after=s.get("after") or {},
                   label=s.get("label", f"s{i + 1}"))
              for i, s in enumerate(d.get("steps", []))]
     return Scenario(id=sid, title=d.get("title", ""), kind=d["kind"], control=d.get("control", False), mission=mission, operational=op,

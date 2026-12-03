@@ -131,7 +131,8 @@ def test_harness_keeps_and_reuses(tmp_path):
                        log=lambda m: None)
     assert len(res.steps) == 2 and all(s.groups for s in res.steps)
     first = res.steps[0].groups[0]
-    assert first.origin == "articulated" and res.hypotheses[first.hypothesis_id]["lambda"] and res.hypotheses[first.hypothesis_id]["status"] == "proposed"
+    h = res.hypotheses[first.hypothesis_id]
+    assert first.origin == "articulated" and h["author"] == "system" and not h["lambda"] and h["status"] == "proposed"
     second = next(g for g in res.steps[1].groups if g.hypothesis_id == first.hypothesis_id)
     assert second.origin == "predefined" and second.without > 0      # the stored proposal was matched and weighed
 
@@ -160,7 +161,7 @@ def test_full_offline_run_produces_every_metric():
     from testbed.run import run
     rep = run({"force_fake": True}, ["flood", "miss_ctrl_01", "conj_ctrl_01", "noise", "burnt"], log=lambda m: None)
     m = rep["metrics"]
-    assert set(m) == {"A1_score", "A2_lambda", "A3_combination", "A4_matching", "A5_stability", "A6_self_reinforcement", "R1_ach", "E_expectations"}
+    assert set(m) == {"A1_score", "A2_missing", "A3_combination", "A4_matching", "A5_stability", "A6_self_reinforcement", "R1_ach", "E_expectations"}
     assert all(not s["error"] for s in rep["scenarios"]) and rep["llm"]["errors"] == 0
 
 
@@ -366,15 +367,15 @@ def test_a_cached_answer_that_no_longer_validates_is_asked_again(tmp_path):
 
 def test_sharpening_the_analysts_hypothesis_is_not_a_false_alarm_in_a_control():
     from testbed.harness import ScenarioResult
-    from testbed.metrics import a2_lambda
+    from testbed.metrics import a2_missing
     res = ScenarioResult(id="c", kind="miss", control=True, hypotheses={
         "G1": {"claim": "undercooked chicken", "lambda": False, "author": "analyst", "status": "open", "standing": 0.6, "refines": None},
         "N1": {"claim": "Campylobacter in chicken undercooked on grill 2", "lambda": True, "author": "system", "status": "proposed",
                "standing": 0.7, "refines": "G1"},
         "N2": {"claim": "a new cause", "lambda": True, "author": "system", "status": "proposed", "standing": 0.3, "refines": None}})
-    assert a2_lambda([res])["control_false_alarm"] == 0.0
+    assert a2_missing([res])["control_false_alarm"] == 0.0
     res.hypotheses["N2"]["standing"] = 0.6
-    assert a2_lambda([res])["control_false_alarm"] == 1.0
+    assert a2_missing([res])["control_false_alarm"] == 1.0
 
 
 def test_look_back_reattaches_an_earlier_clue_to_a_new_hypothesis():

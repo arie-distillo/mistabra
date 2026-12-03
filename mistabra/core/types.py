@@ -80,12 +80,20 @@ class Hypothesis(Frozen):
     entities: tuple[str, ...] = ()
     author: Literal["analyst", "system"] = "analyst"   # who created it (was `origin` before v3.3)
     role: Literal["primary", "baseline"] = "primary"
-    is_lambda: bool = Field(False, alias="lambda")
+    is_lambda: bool = Field(False, alias="lambda")   # an analyst's intuition: raised without a reason (v0.5, spec §3.4)
+    reason: str | None = None                  # why the analyst raised it, when they said
     status: HypothesisStatus = "open"
     baseline_of: tuple[str, ...] = ()          # for baselines: the primaries this one competes with
     refines: str | None = None                 # the held hypothesis whose mechanism this one corrects (v3.2)
     standing: float | None = None              # the last standing the layer reported for it, kept by the other layer, which
                                                # clears it when the status of attached evidence changes (v3.2); anchors `without`
+
+    @model_validator(mode="after")
+    def _lambda_default(self):
+        """Unless set, an analyst's primary hypothesis given without a reason is an intuition (Lambda, spec §3.4)."""
+        if "is_lambda" not in self.model_fields_set:
+            object.__setattr__(self, "is_lambda", self.author == "analyst" and self.role == "primary" and not (self.reason or "").strip())
+        return self
 
 
 class StoredTrajectory(Frozen):
@@ -105,6 +113,7 @@ class StoredTrajectory(Frozen):
     ordinary_outcome: str | None = None
     stance: Literal["supports", "weakens", "neutral"] = "supports"
     status: TrajectoryStatus = "proposed"
+    lambda_signal: bool = False                # the episode was pointed by an analyst's intuition (v0.5)
 
 
 class OperationalContext(Frozen):
@@ -148,11 +157,23 @@ class HypothesisDraft(Frozen):
 
 
 class TrajectoryInput(Frozen):
-    """Exactly one episode; any of signal, hypothesis (stored id or draft) and risk (stored id)."""
+    """Exactly one episode; any of signal, hypothesis (stored id or draft) and risk (stored id).
+
+    `reason`: the analyst's explanation of why the episode matters for what they gave. Without one, an episode the analyst
+    points (any of signal, hypothesis, risk given) is an intuition: its trajectories carry Lambda signals (spec §3.4).
+    `lookback`: set by the other layer when it re-submits an earlier episode for a hypothesis; never an intuition."""
     episode: Episode
     signal: SignalDraft | None = None
     hypothesis: Union[str, HypothesisDraft, None] = None
     risk: str | None = None
+    reason: str | None = None
+    lookback: bool = False
+
+    @property
+    def intuition(self) -> bool:
+        """An analyst pointed this episode without saying why (spec §3.4: Lambda)."""
+        pointed = self.signal is not None or self.hypothesis is not None or self.risk is not None
+        return pointed and not self.lookback and not (self.reason or "").strip()
 
     @property
     def pattern(self) -> int:
@@ -201,14 +222,10 @@ class AssessedTrajectory(Frozen):
     rationale: str | None = None
     ordinary_outcome: str | None = None
     stance: Literal["supports", "weakens", "neutral"] = "supports"   # weakens: counter-evidence; neutral: a given hypothesis the episode does not bear on
-
-    @property
-    def lambda_signal(self) -> bool:
-        return self.signal.origin == "articulated"
-
-    @property
-    def lambda_hypothesis(self) -> bool:
-        return self.hypothesis.origin == "articulated" and self.role == "primary"
+    # Lambda (spec §3.4, v0.5): what an analyst raised without a reason — an intuition. Never what the layer raised on its own
+    # (that always comes with its reasoning), never a baseline.
+    lambda_signal: bool = False                # the analyst pointed this episode without saying why
+    lambda_hypothesis: bool = False            # the hypothesis is an analyst's intuition, or the layer's refinement of one
 
 
 class StandingUse(Frozen):

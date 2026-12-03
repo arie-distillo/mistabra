@@ -119,12 +119,15 @@ class Casebook:
     def trajectories(self, hid: str | None = None) -> list[StoredTrajectory]:
         return [t for t in self.trs if hid is None or t.hypothesis_id == hid]
 
-    def add_hypothesis(self, claim: str, *, risk: str, entities: tuple[str, ...] = (), author: str = "analyst") -> str:
-        """An analyst's own hypothesis (status open). Call `look_back(hid)` to re-read earlier unattached episodes for it."""
+    def add_hypothesis(self, claim: str, *, risk: str, entities: tuple[str, ...] = (), author: str = "analyst",
+                       reason: str | None = None) -> str:
+        """An analyst's own hypothesis (status open). Without a `reason` it is an intuition: a Lambda hypothesis (spec §3.4).
+        Call `look_back(hid)` to re-read earlier unattached episodes for it."""
+        reason = (reason or "").strip() or None
         with self._lock:
             hid = self._next("H")
             self.hyps.append(Hypothesis(id=hid, risk_id=risk, claim=claim, entities=tuple(entities), author=author, role="primary",
-                                        status="open"))
+                                        status="open", reason=reason, is_lambda=author == "analyst" and reason is None))
             self._save()
         return hid
 
@@ -205,12 +208,13 @@ class Casebook:
 
     # ================================================================ ingest
     def ingest(self, episode: Episode, *, signal: SignalDraft | None = None, hypothesis=None, risk: str | None = None,
-               scope: str = "given", detail: str = "full") -> Ingested:
+               reason: str | None = None, scope: str = "given", detail: str = "full") -> Ingested:
         """Assess one episode against the case as it stands, keep what comes back, then look back if it created a
-        hypothesis. Model errors propagate (nothing is stored for a failed call)."""
+        hypothesis. An episode the analyst points (signal, hypothesis or risk) without a `reason` is an intuition: its
+        trajectories carry Lambda signals. Model errors propagate (nothing is stored for a failed call)."""
         before = {h.id for h in self.hyps}
-        a = self.core.assess(self.mission, self.op, TrajectoryInput(episode=episode, signal=signal, hypothesis=hypothesis, risk=risk),
-                             scope=scope, detail=detail)
+        a = self.core.assess(self.mission, self.op, TrajectoryInput(episode=episode, signal=signal, hypothesis=hypothesis, risk=risk,
+                                                                    reason=reason), scope=scope, detail=detail)
         with self._lock:
             hids, tids = self._keep(a, episode)
             if not a.groups and hypothesis is None:
@@ -236,7 +240,7 @@ class Casebook:
                 self.lookback_budget -= len(picked)
             for u in picked:
                 ep = Episode.model_validate(u["episode"])
-                b = self.core.assess(self.mission, self.op, TrajectoryInput(episode=ep, hypothesis=h.id, risk=h.risk_id))
+                b = self.core.assess(self.mission, self.op, TrajectoryInput(episode=ep, hypothesis=h.id, risk=h.risk_id, lookback=True))
                 calls += b.provenance.calls
                 kept = [g for g in b.groups if g.target.stance in ("supports", "weakens")
                         and (g.target.hypothesis.id == h.id or g.target.hypothesis.refines == h.id)]   # + a sharpening it caused
@@ -267,7 +271,7 @@ class Casebook:
         for g in a.groups:
             t = g.target
             risk_id = t.risk.risk_id
-            hid = self._hyp_id(t.hypothesis, risk_id, "primary")
+            hid = self._hyp_id(t.hypothesis, risk_id, "primary", lam=t.lambda_hypothesis)
             hids.append(hid)
             i = self._find(hid)
             self.hyps[i] = self.hyps[i].model_copy(update={"standing": g.standing.value})   # anchors the next judgment (§5.2b)
@@ -275,7 +279,8 @@ class Casebook:
             tid = f"{self._next('T')}-{t.episode_id}-{hid}"
             self.trs.append(StoredTrajectory(id=tid, episode_id=t.episode_id, occurred=occ, hypothesis_id=hid, risk_id=risk_id,
                                              role="primary", signal=t.signal.content, score=t.score, fit=t.fit, reach=t.reach,
-                                             rationale=t.rationale or "", stance=t.stance, status="proposed"))
+                                             rationale=t.rationale or "", stance=t.stance, status="proposed",
+                                             lambda_signal=t.lambda_signal))
             tids.append(tid)
             self.traj_assessment[tid] = aid
             for b in g.baselines:
@@ -288,7 +293,7 @@ class Casebook:
                                  "assessment": a.model_dump(mode="json", by_alias=True), "trajectories": tids, "hypotheses": hids})
         return hids, tids
 
-    def _hyp_id(self, ref: HypothesisRef, risk_id: str, role: str, baseline_of: str | None = None) -> str:
+    def _hyp_id(self, ref: HypothesisRef, risk_id: str, role: str, baseline_of: str | None = None, lam: bool = False) -> str:
         if ref.id and self.hypothesis(ref.id) is not None:
             if baseline_of:
                 i = self._find(ref.id)
@@ -302,7 +307,7 @@ class Casebook:
         given = ref.origin == "given"
         hid = self._next("B" if role == "baseline" else ("H" if given else "N"))
         self.hyps.append(Hypothesis(id=hid, risk_id=risk_id, claim=ref.claim, entities=ref.entities, author="analyst" if given else "system",
-                                    role=role, is_lambda=(ref.origin == "articulated" and role == "primary"),
+                                    role=role, is_lambda=lam and role == "primary",
                                     status="open" if given else "proposed", baseline_of=(baseline_of,) if baseline_of else (),
                                     refines=ref.refines))
         return hid
@@ -382,7 +387,7 @@ class Casebook:
         return {"hypotheses": [h.model_dump(mode="json", by_alias=True) for h in self.hyps],
                 "trajectories": [t.model_dump(mode="json") for t in self.trs], "unattached": self.unattached,
                 "assessments": self.assessments, "decisions": self.decisions, "traj_assessment": self.traj_assessment,
-                "counters": self._n, "mission_version": self.mission.version}
+                "counters": self._n, "mission_version": self.mission.version, "format": FORMAT}
 
     def _save(self):
         if self.path is None:
@@ -405,10 +410,31 @@ class Casebook:
             db.close()
         st = {k: json.loads(v) for k, v in rows.items()}
         self.hyps = [Hypothesis.model_validate(h) for h in st.get("hypotheses", [])]
+        if st.get("format", 1) < 2:
+            self.hyps = _relabel_lambda(self.hyps)
         self.trs = [StoredTrajectory.model_validate(t) for t in st.get("trajectories", [])]
         self.unattached, self.assessments = st.get("unattached", []), st.get("assessments", [])
         self.decisions, self.traj_assessment = st.get("decisions", []), st.get("traj_assessment", {})
         self._n.update(st.get("counters", {}))
+
+
+FORMAT = 2   # 2 (v0.5): Lambda = the analyst's intuition
+
+
+def _relabel_lambda(hyps: list[Hypothesis]) -> list[Hypothesis]:
+    """Casebooks written before v0.5 marked as Lambda what the layer articulated. Now Lambda is the analyst's intuition:
+    their hypotheses (none recorded a reason then) and the layer's refinements of them. Trajectories written then keep
+    lambda_signal false: which ones came from an intuition was not recorded."""
+    by_id = {h.id: h for h in hyps}
+
+    def lam(h: Hypothesis, depth: int = 0) -> bool:
+        if h.role != "primary":
+            return False
+        if h.author == "analyst":
+            return not h.reason
+        parent = by_id.get(h.refines or "")
+        return bool(parent and depth < 20 and lam(parent, depth + 1))
+    return [h.model_copy(update={"is_lambda": lam(h)}) for h in hyps]
 
 
 def _now() -> str:
