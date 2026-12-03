@@ -114,6 +114,17 @@ def markdown(reports: list[dict]) -> str:
     m = reports[0]["metrics"]
     out += ["", "## Missing hypotheses (A2)", "", "| Case | Expected | Best articulated | Grade | Standing |", "| --- | --- | --- | --- | --- |"]
     out += [f"| {e['case']} | {e['expected']} | {e['best']} | {e['grade']} | {e['standing']} |" for e in m["A2_missing"]["examples"]]
+    for r in reports[0].get("scenarios", []):     # how the facts were filed: the hypotheses at the end of each missing-hypothesis case
+        if r.get("kind") != "miss" or r.get("control"):
+            continue
+        hs = sorted(r["hypotheses"].items(), key=lambda kv: -(kv[1].get("standing") or 0))
+        out += ["", f"### {r['id']}: hypotheses at the end", "", "| Id | By | Joins | Facts | Standing | Claim |", "| --- | --- | --- | --- | --- | --- |"]
+        out += [f"| {hid} | {h['author']} | {', '.join(h.get('joins') or []) or ''}{(' refines ' + h['refines']) if h.get('refines') else ''} | "
+                f"{', '.join(x.split('-')[-1] for x in h.get('facts') or [])} | {h.get('standing') if h.get('standing') is None else round(h['standing'], 3)} | "
+                f"{h['claim'][:110]} |" for hid, h in hs]
+        looked = sum(len(s.get("lookback") or []) for s in r["steps"])
+        out.append(f"\nLook-back re-reads kept: {looked}. Model calls per step: "
+                   + ", ".join(f"{s['label']} {s['calls']}" for s in r["steps"]))
     out += ["", "## ACH cases (R1)", ""]
     for c in m["R1_ach"]["cases"]:
         out.append(f"- {c['case']}: Spearman {c['spearman']}; standing {c['standing']}; expected midpoints {c['expected_mid']}")

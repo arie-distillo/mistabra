@@ -144,6 +144,8 @@ def run_scenario(core: Core, sc: Scenario, log=print, lookback: bool = True, win
     for h in case.hyps:
         if h.role == "primary":
             res.hypotheses[h.id] = {"claim": h.claim, "lambda": h.is_lambda, "author": h.author, "status": h.status, "refines": h.refines,
+                                    "joins": list(h.joins), "facts": sorted({t.episode_id for t in case.trs
+                                                                             if t.hypothesis_id == h.id and t.stance == "supports"}),
                                     "risk": h.risk_id, "standing": last_standing.get(h.id)}
     res.final = {**sc.final, "_created": created}
     if sc.final.get("jointly_strong"):
