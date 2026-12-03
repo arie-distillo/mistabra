@@ -238,6 +238,12 @@ standing per weakening trajectory: a confirmed decisive one eliminates, a mild p
   its refinement. An analyst's hypothesis is never retired by the layer and stays held beside its refinement. A refinement
   counts the trajectories of its whole lineage. Keeping every version held had produced chains of near-identical claims (14 in
   one case) that joins then combined again. Joins never combine a hypothesis with its own lineage.
+- **Claim check (v3.7, §5.2d).** Every claim the layer writes (new, revised, sharpened, joined) is checked before it is
+  kept, in a separate `claim.check` call on the fast tier: each concrete particular it names (actor, object, place, time,
+  quantity, action, motive) must be stated by a source (the episode, a fact on file under the risk, the mission
+  background), and no source may contradict it. A conjectured link between stated particulars is allowed. A failed claim
+  is dropped; a failed sharpening does not happen, so the hypothesis it would have superseded stays held.
+  `Settings.claim_check` (default on).
 - **Sharpening.** Once a held hypothesis has `sharpen_after` (3) supporting facts including this episode, and has no
   refinement yet, the layer asks one question: do the facts together show a more specific mechanism than the claim states?
   A sharper claim is returned as a refinement. A refinement's standing counts its parent's trajectories as well as its own:

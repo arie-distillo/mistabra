@@ -254,6 +254,22 @@ class JoinOut(Out):
     why: str = ""
 
 
+class _Detail(Out):
+    detail: str                               # one concrete particular the claim names
+    shown_by: int | None = None               # the index of the source that states it; null when none does
+
+
+class _Contradiction(Out):
+    fact: int                                 # the index of the source
+    detail: str                               # what in the claim it contradicts
+
+
+class CheckOut(Out):
+    """claim.check (v0.8): the particulars of a claim, each with its source, and the sources that contradict it."""
+    details: list[_Detail] = Field(default_factory=list)
+    contradictions: list[_Contradiction] = Field(default_factory=list)
+
+
 class StandingItem(Out):
     key: str
     before: float = 0.0
@@ -413,6 +429,16 @@ PROMPTS: dict[str, Prompt] = {
         "restatement of one hypothesis, or a coincidence the facts do not tie (same night is not enough without a route from one "
         "to the other). " + CLAIM_RULE + " If no such mechanism exists, return claim null. facts: the indices of the facts it explains (the new one "
         "included). why: one sentence on what ties them. Schema: {\"claim\":str|null,\"facts\":[int],\"why\":str}", JoinOut, "reasoning"),
+    "claim.check": Prompt("claim.check", "1", ANALYST,
+        "Check a proposed hypothesis against its sources before it is kept. List every concrete particular the claim names: each "
+        "actor or person, object or system, place, time or frequency, quantity, action, and motive or intent. For each, give the "
+        "index of the source that states it (shown_by), or null when no source states it; a general word that only restates the "
+        "risk (e.g. 'stock spoils') is not a particular. A conjectured LINK between stated particulars is allowed and is not "
+        "listed; an action, motive or event that no source states IS a particular and gets null. Then list every source that "
+        "contradicts the claim (a time, place, quantity or order of events that cannot both be true), with the detail it "
+        "contradicts. Judge only against the sources, never against general plausibility. Schema: "
+        "{\"details\":[{\"detail\":str,\"shown_by\":int|null}],\"contradictions\":[{\"fact\":int,\"detail\":str}]}",
+        CheckOut, "fast"),
     "standing.judge": Prompt("standing.judge", "9", ANALYST,
         "For each hypothesis listed, judge its standing: how well it is supported, against its ordinary explanations (baselines), by "
         "ALL the trajectories attached to it, taken together. Give two values: `before`, from its `trajectories` alone, and `value`, "

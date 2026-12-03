@@ -282,6 +282,7 @@ class Core:
             entries = [e for e in entries if include_rejected or e.href.status != "rejected"]
             entries += self._sharpen(op, ep, risk, known, entries, seen, run)
             entries += self._join(op, ep, risk, known, entries, seen, assess_in, signal, run)
+            entries = self._check(op, ep, risk, entries, assess_in, run)
             if not entries:
                 return []
         if signal is None:   # pointed at by the analyst, triage did not see a signal: the layer articulates it
@@ -351,6 +352,38 @@ class Core:
             seen.add(_norm(claim))
             out.append(_Entry(HypothesisRef(origin="articulated", claim=claim, entities=h.entities, refines=h.id), "supports", e.verdict))
         return out
+
+    # ---------------------------------------------------------------- claim check (v0.8, spec §5.2d)
+    def _check(self, op: OperationalContext, ep: Episode, risk: Risk, entries: list, assess_in: dict, run: _Run) -> list:
+        """Every claim the layer writes (new, sharpened, revised or joined) is checked before it is kept, in a separate call on
+        the fast model: each concrete particular it names must be stated by a source (this episode, a fact on file under
+        the risk, the mission background) and no source may contradict it. One long instruction could not both invite the
+        conjecture an early signal needs and police the particulars: three wordings on Qwen 3.5 27B swung between missing
+        a takeover that was only a conjecture yet (miss_11) and inventing "management blamed the wine" or keeping a bakery
+        whose 4 a.m. start contradicts outages from 1 a.m. (miss_ctrl_03, miss_16). A failed claim is dropped; a failed
+        sharpening simply does not happen, so the general hypothesis it would have replaced stays held."""
+        new = [e for e in entries if e.href.id is None and e.href.origin == "articulated"]
+        if not self.settings.claim_check or not new:
+            return entries
+        sources, seen_ep = [{"index": 0, "source": "this episode", "text": ep.text}], {ep.id}
+        for t in reversed(op.trajectories):
+            if t.risk_id == risk.id and t.episode_id not in seen_ep and (t.signal.summary or "").strip():
+                seen_ep.add(t.episode_id)
+                sources.append({"index": len(sources), "source": "fact on file", "text": t.signal.summary})
+            if len(sources) > self.settings.max_evidence * 3:
+                break
+        ctx = assess_in.get("context")
+        if ctx:
+            sources.append({"index": len(sources), "source": "mission background",
+                            "text": ctx if isinstance(ctx, str) else " ".join(map(str, ctx))[:2000]})
+
+        def ask(e):
+            return self.gw.call("claim.check", {"risk_text": risk.text, "claim": e.href.claim, "sources": sources}, recorder=run.rec)
+        failed = set()
+        for e, r in zip(new, _pmap(ask, new)):
+            if any(d.shown_by is None or not 0 <= d.shown_by < len(sources) for d in r.details) or r.contradictions:
+                failed.add(id(e))
+        return [e for e in entries if id(e) not in failed]
 
     # ---------------------------------------------------------------- joining (v0.6, spec §5.2c)
     def _join(self, op: OperationalContext, ep: Episode, risk: Risk, known: dict, entries: list, seen: set, assess_in: dict,

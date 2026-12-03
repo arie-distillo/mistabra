@@ -254,6 +254,9 @@ class FakeProvider:
     def _hypothesis_sharpen(self, d):
         return {"sharper_claim": None, "why": "fake: never sharpens"}
 
+    def _claim_check(self, d):
+        return {"details": [], "contradictions": []}   # fake: every claim passes
+
     def _hypothesis_join(self, d):
         """Joins the new fact with the earlier facts that share a content word with it, when they sit under at least two
         hypotheses; otherwise no join."""
