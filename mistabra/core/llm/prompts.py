@@ -156,16 +156,19 @@ class _Weakens(Out):
 
 
 class _Unrelated(Out):
+    """v0.6.3: a reason is required. Before, every field of this branch had a default, so "unrelated" was the one answer
+    that cost the model nothing: on Qwen every verdict on a held or given hypothesis came back as a bare 'unrelated'
+    (fit 0, confidence 0.8, no reason), even for a claim restating the episode itself."""
     fit: float = 0.0
     reach: float = 0.0
-    rationale: str = ""
+    rationale: str = Field(min_length=12, description="one sentence: why the episode neither raises nor lowers this hypothesis")
     missing: list[str] = Field(default_factory=list)
     baselines: BaselinesOut = Field(default_factory=BaselinesOut)
 
 
 class _Stored(Out):
     hypothesis_id: str
-    confidence: float = 0.8                  # that the stance is right
+    confidence: float = Field(ge=0, le=1, description="0-1, that the stance is right")   # required (v0.6.3): was a silent 0.8
     revised_claim: str | None = None         # the corrected mechanism, when the evidence shows it works differently
 
 
@@ -178,7 +181,7 @@ class StoredWeakens(_Weakens, _Stored):
 
 
 class StoredUnrelated(_Unrelated, _Stored):
-    stance: Literal["unrelated"] = "unrelated"
+    stance: Literal["unrelated"]
 
 
 class _GivenBase(Out):
@@ -202,7 +205,7 @@ def _stance_of(default: str):
         if isinstance(v, str):
             v = _loads(v)
         s = v.get("stance") if isinstance(v, dict) else getattr(v, "stance", None)
-        return s if s in ("supports", "weakens", "unrelated") else default
+        return s if s in ("supports", "weakens", "unrelated") else None   # no stance: sent back, never guessed (v0.6.3)
     return pick
 
 
@@ -299,7 +302,7 @@ PROMPTS: dict[str, Prompt] = {
         "- If relevant, content: what in the episode connects it to the risk. " + CONTENT + " why: one sentence.\n"
         "Schema: {\"relevant\":bool,\"confidence\":0-1,\"radar\":int|null,\"touches\":[str],\"why\":str,\"content\":{...}|null}",
         TriageOut, "fast"),
-    "episode.assess": Prompt("episode.assess", "8", ANALYST,
+    "episode.assess": Prompt("episode.assess", "9", ANALYST,
         "Assess the episode against the risk and the hypotheses held about it (episode -> signal -> hypothesis -> risk).\n"
         "- signal: if both INPUT signal and detected_signal are null, articulate what in the episode connects it to the risk (or to the "
         "given hypothesis) as signal content; otherwise return null. " + CONTENT + "\n"

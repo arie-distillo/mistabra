@@ -298,8 +298,8 @@ def test_call_log_records_why_answers_were_sent_back(tmp_path):
 def test_baselines_as_a_bare_list_and_none_strings_are_accepted():
     from mistabra.core.llm.prompts import AssessOut
     out = AssessOut.model_validate({"given": "None", "stored": [
-        {"hypothesis_id": "H1", "stance": "unrelated", "baselines": []},
-        {"hypothesis_id": "H2", "stance": "supports", "fit": 0.7, "reach": 0.3, "rationale": "r",
+        {"hypothesis_id": "H1", "stance": "unrelated", "confidence": 0.7, "rationale": "nothing to do with it", "baselines": []},
+        {"hypothesis_id": "H2", "stance": "supports", "confidence": 0.9, "fit": 0.7, "reach": 0.3, "rationale": "r",
          "baselines": [{"baseline_id": "B1", "fit": 0.4}, {"claim": "routine work", "fit": 0.6}]}]})
     assert out.given is None and out.stored[0].baselines.assessed == [] and out.stored[0].baselines.new == []
     assert [b.baseline_id for b in out.stored[1].baselines.assessed] == ["B1"] and out.stored[1].baselines.new[0].claim == "routine work"
@@ -317,13 +317,13 @@ def test_a_supported_hypothesis_without_its_scores_or_baselines_is_sent_back():
     with pytest.raises(ValidationError):
         AssessOut.model_validate({"new": [{**full, "claim": "c", "baselines": {"assessed": [], "new": []}}]})
     with pytest.raises(ValidationError):
-        AssessOut.model_validate({"stored": [{**full, "hypothesis_id": "H1", "stance": "supports", "fit": 0}]})
+        AssessOut.model_validate({"stored": [{**full, "hypothesis_id": "H1", "stance": "supports", "confidence": 0.9, "fit": 0}]})
     with pytest.raises(ValidationError):
         AssessOut.model_validate({"stored": [{"hypothesis_id": "H1", "stance": "weakens", "rationale": "r"}]})
     with pytest.raises(ValidationError):
         AssessOut.model_validate({"given": {"stance": "supports", "fit": 0.5}})
-    ok = AssessOut.model_validate({"stored": [{"hypothesis_id": "H1", "stance": "unrelated"},
-                                              {"hypothesis_id": "H2", "stance": "weakens", "fit": 0.1, "rationale": "r"}],
+    ok = AssessOut.model_validate({"stored": [{"hypothesis_id": "H1", "stance": "unrelated", "confidence": 0.7, "rationale": "a different shift"},
+                                              {"hypothesis_id": "H2", "stance": "weakens", "confidence": 0.6, "fit": 0.1, "rationale": "r"}],
                                    "new": [{**full, "claim": "c"}]})
     assert ok.new[0].fit == 0.6 and ok.stored[1].fit == 0.1
 
@@ -333,9 +333,20 @@ def test_the_schema_the_model_sees_requires_scores_and_baselines_where_they_coun
     d = AssessOut.model_json_schema()["$defs"]
     for name in ("NewHypothesis", "StoredSupports", "GivenSupports"):
         assert {"fit", "reach", "baselines"} <= set(d[name]["required"]) and d[name]["properties"]["fit"]["exclusiveMinimum"] == 0
-    assert "fit" in d["StoredWeakens"]["required"] and d["StoredUnrelated"]["required"] == ["hypothesis_id"]
-    v = AssessOut.model_validate({"stored": [{"hypothesis_id": "H1"}, '{"hypothesis_id": "H2", "stance": "weakens", "fit": 0.1}']})
-    assert [x.stance for x in v.stored] == ["unrelated", "weakens"]        # no stance: unrelated; an item sent as a string: decoded
+    assert "fit" in d["StoredWeakens"]["required"]
+    # v0.6.3: "unrelated" costs a reason and a confidence like any verdict; Qwen answered every held hypothesis with a bare
+    # "unrelated" while it was free. A verdict without a stance is sent back, never read as unrelated.
+    assert {"hypothesis_id", "confidence", "rationale", "stance"} <= set(d["StoredUnrelated"]["required"])
+    assert {"rationale", "stance"} <= set(d["GivenUnrelated"]["required"])
+    import pytest
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        AssessOut.model_validate({"stored": [{"hypothesis_id": "H1", "confidence": 0.8, "rationale": "no stance given here"}]})
+    with pytest.raises(ValidationError):
+        AssessOut.model_validate({"stored": [{"hypothesis_id": "H1", "stance": "unrelated", "confidence": 0.8}]})
+    v = AssessOut.model_validate({"stored": [{"hypothesis_id": "H1", "stance": "unrelated", "confidence": 0.7, "rationale": "a different shift entirely"},
+                                             '{"hypothesis_id": "H2", "stance": "weakens", "confidence": 0.6, "fit": 0.1}']})
+    assert [x.stance for x in v.stored] == ["unrelated", "weakens"]        # an item sent as a string: decoded
 
 
 def test_an_incomplete_answer_is_sent_back_and_completed():

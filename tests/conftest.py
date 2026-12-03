@@ -56,7 +56,13 @@ def complete(overrides: dict | None) -> dict:
         entries = [("new", e, "supports") for e in out.get("new") or []] + \
                   [("stored", e, e.get("stance", "unrelated")) for e in out.get("stored") or []] + \
                   ([("given", out["given"], out["given"].get("stance", "supports"))] if isinstance(out.get("given"), dict) else [])
-        for _, e, stance in entries:
+        for kind, e, stance in entries:
+            if kind in ("stored", "given"):          # v0.6.3: a verdict states its stance and its reason; a stored one its confidence
+                e.setdefault("stance", stance)
+                if len(e.get("rationale") or "") < 12:
+                    e["rationale"] = "fixture: the stance the test states"
+            if kind == "stored":
+                e.setdefault("confidence", 0.8)
             if stance in ("supports", "weakens"):
                 e.setdefault("fit", 0.5 if stance == "supports" else 0.1)
             if stance == "supports":
