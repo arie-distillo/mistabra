@@ -106,6 +106,7 @@ class Settings:
             max_tokens=int(e.get("MISTABRA_MAX_TOKENS") or 4000),
             reasoning=e.get("MISTABRA_REASONING") or None,
             failure_log=Path(e["MISTABRA_FAILURE_LOG"]) if e.get("MISTABRA_FAILURE_LOG") else None,
+            call_log=Path(e["MISTABRA_CALL_LOG"]) if e.get("MISTABRA_CALL_LOG") else None,
             concurrency=int(e.get("MISTABRA_CONCURRENCY") or 8),
             temperature=float(e.get("MISTABRA_TEMPERATURE") or 0.0),
             new_hypothesis_score=e.get("MISTABRA_NEW_HYPOTHESIS_SCORE", "fit"),

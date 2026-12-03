@@ -437,3 +437,11 @@ def test_max_calls_stops_further_model_calls():
     g.call("radar.derive", {"risk_text": "r0"})            # a cache hit is free
     with _p.raises(LLMBudgetError):
         g.call("radar.derive", {"risk_text": "r9"})
+
+
+def test_call_log_is_read_from_the_environment(monkeypatch, tmp_path):
+    from mistabra.core import Settings
+    monkeypatch.setenv("MISTABRA_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    monkeypatch.setenv("MISTABRA_FAILURE_LOG", str(tmp_path / "failures.jsonl"))
+    s = Settings.from_env()
+    assert s.call_log == tmp_path / "calls.jsonl" and s.failure_log == tmp_path / "failures.jsonl"
