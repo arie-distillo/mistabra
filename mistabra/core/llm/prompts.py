@@ -232,6 +232,12 @@ class SharpenOut(Out):
     why: str = ""
 
 
+class JoinOut(Out):
+    claim: str | None = None                  # one mechanism, possibly a chain, that explains facts from different hypotheses
+    facts: list[int] = Field(default_factory=list)   # the indices of the facts it explains
+    why: str = ""
+
+
 class StandingItem(Out):
     key: str
     before: float = 0.0
@@ -362,6 +368,17 @@ PROMPTS: dict[str, Prompt] = {
         "actors, systems, routes and means the facts show, and nothing the facts do not support. If the claim already says what the "
         "facts show, return null. why: one sentence naming the facts that make it sharper. "
         "Schema: {\"sharper_claim\":str|null,\"why\":str}", SharpenOut, "reasoning"),
+    "hypothesis.join": Prompt("hypothesis.join", "1", ANALYST,
+        "Facts on file each support a different hypothesis about the same risk; the last fact is new. Weak signals rarely point at "
+        "one mechanism each: they are often links of ONE chain (a delivery leaves a door open, warm air overloads a compressor, a "
+        "logger drops out) or several traces of one cause. Read the facts together and ask: is there ONE mechanism, possibly a "
+        "causal chain, that explains the new fact and at least one fact filed under a DIFFERENT hypothesis, better than those "
+        "hypotheses explain them apart? If so, write it: ONE mechanism (a chain of steps is one mechanism), naming the actors, "
+        "systems, places, times and means the facts show, and nothing they do not; it must make the risk more likely. Not a join: "
+        "a list or summary of the hypotheses ('equipment and procedural failures'), a generalisation ('poor maintenance'), a "
+        "restatement of one hypothesis, or a coincidence the facts do not tie (same night is not enough without a route from one "
+        "to the other). If no such mechanism exists, return claim null. facts: the indices of the facts it explains (the new one "
+        "included). why: one sentence on what ties them. Schema: {\"claim\":str|null,\"facts\":[int],\"why\":str}", JoinOut, "reasoning"),
     "standing.judge": Prompt("standing.judge", "9", ANALYST,
         "For each hypothesis listed, judge its standing: how well it is supported, against its ordinary explanations (baselines), by "
         "ALL the trajectories attached to it, taken together. Give two values: `before`, from its `trajectories` alone, and `value`, "

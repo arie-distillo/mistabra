@@ -196,3 +196,16 @@ def test_casebooks_from_before_v05_are_relabelled_on_open(mission, tmp_path):
     again = _case(mission, path=path)
     assert again.hypothesis(h).is_lambda
     assert not any(x.is_lambda for x in again.hypotheses() if x.author == "system")
+
+
+def test_look_back_offers_episodes_that_already_support_another_hypothesis(mission):
+    """v0.6: an episode may support several hypotheses. The analyst's own hypothesis (or a joined one) must be able to
+    collect facts already filed under Mistabra's hypotheses, not only the unattached ones."""
+    offered = []
+    case = _case(mission, overrides={"lookback.select": lambda d: (offered.append([e["text"] for e in d["episodes"]]),
+                                                                    {"indices": [], "why": "x"})[1]})
+    first = case.ingest(ep(HOUSE, eid="e1"), risk="attack")
+    assert first.assessment.groups                                      # e1 now supports some hypothesis
+    hid = case.add_hypothesis("Someone is mapping homes on Elm Street", risk="attack")
+    case.look_back(hid)
+    assert offered and any(HOUSE[:30] in t for t in offered[-1])

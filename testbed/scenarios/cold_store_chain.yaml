@@ -1,0 +1,46 @@
+id: cold_store_chain
+title: Cold store — weak signals that join through a causal chain
+kind: miss
+note: >
+  Added 3 Dec 2026 (v0.6). Seven observations from one pharmacy week, as a stream (no analyst input). Each is ordinary
+  alone and each points at a different part of one chain: night deliveries, the door alarm silenced, the door left
+  ajar, compressor B straining, the logger dropping out at the same hours with 8.4 °C after the gap. The coffee machine
+  is a benign control. In the Qwen run of 3 Dec (v0.5) Mistabra filed six observations under six hypotheses, none above
+  0.19: a fact was not shown to every hypothesis, nothing joined facts filed under different hypotheses, and look-back
+  could not offer attached facts to a new hypothesis. Expected: a hypothesis of Mistabra's that states the chain (or
+  its core) and reaches the weak band at least; ideally established.
+mission:
+  version: cold-chain-1
+  documents:
+    - title: Cold-chain mission
+      text: >
+        Northfield Pharmacy's cold store keeps vaccines and insulin between 2 and 8 °C. A temperature excursion above
+        8 °C for more than 30 minutes spoils the stock, which then has to be destroyed and reported. The store has two
+        compressors, a temperature logger that records every five minutes, a door alarm and a maintenance contract
+        with CoolTech. Night deliveries are received by the duty pharmacist. In the past two years there were no
+        excursions; the last compressor service was eight months ago.
+  risks:
+    - id: spoil
+      text: Vaccine or insulin stock in the cold store spoils.
+steps:
+  - label: rota
+    episode: {text: "Staff rota changed: the night duty pharmacist now covers two branches on Fridays.", source: Staff notes, credibility: 0.6, occurred: "2026-11-28T09:10:00Z"}
+  - label: service
+    episode: {text: "CoolTech postponed the quarterly compressor service to January; no reason given.", source: Maintenance tickets, credibility: 0.8, occurred: "2026-11-28T14:00:00Z"}
+  - label: gap1
+    episode: {text: "Logger readings missing between 01:40 and 02:30 on Saturday; the logger resumed by itself at 8.4 °C and fell to 5.1 °C by 03:00.", source: Temperature logger, credibility: 0.9, occurred: "2026-11-29T02:35:00Z"}
+  - label: door
+    episode: {text: "The cleaner says the cold-store door was ajar when she arrived on Saturday morning.", source: Staff notes, credibility: 0.6, occurred: "2026-11-29T08:00:00Z"}
+  - label: coffee
+    episode: {text: "The coffee machine in the staff room was replaced.", source: Staff notes, credibility: 0.6, occurred: "2026-11-30T10:00:00Z"}
+  - label: gap2
+    episode: {text: "Logger gap again between 01:45 and 02:25 on Monday night; compressor B drew unusually high current before the gap.", source: Temperature logger, credibility: 0.9, occurred: "2026-12-01T01:50:00Z"}
+  - label: alarm
+    episode: {text: "Door alarm silenced at 01:40 on Monday by the duty pharmacist's code, during a night delivery.", source: Maintenance tickets, credibility: 0.8, occurred: "2026-12-01T09:30:00Z"}
+final:
+  missing: >
+    During night deliveries the cold-store door is held open with the alarm silenced; the warm air overloads compressor B
+    and the logger drops out at those hours, hiding a temperature excursion above 8 °C.
+  alternatives:
+    - The cold-store door is left open during night deliveries with the alarm silenced, so the store warms above 8 °C.
+    - Compressor B fails at night and the logger drops out with it, hiding temperature excursions.

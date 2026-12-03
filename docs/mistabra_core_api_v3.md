@@ -272,6 +272,16 @@ There is no call that combines episodes, and no one chooses which episodes to co
 
 This depends on two things the other layer does: keeping trajectories even when weak, and keeping proposed hypotheses. It also depends on matching: two weak episodes whose trajectories reach differently worded hypotheses never meet. Matching quality is therefore measured (A4).
 
+It depends, finally, on the episode and the hypothesis being put side by side at all (v3.5, 3 December 2026). Three rules:
+
+- **Every hypothesis gets a verdict.** Each episode is assessed under every active risk, and under each risk against every hypothesis held for it (`max_held`: none by default; a number restores the v3.3 filter that showed only triage's picks and the closest in wording, which kept a logger gap from ever meeting the door hypothesis).
+- **Facts are joined** (§5.2c). Hypotheses are written from the episode that raised them, so weak signals that are links of one chain land under different hypotheses, each too narrow to take the others.
+- **Look-back offers every earlier episode** not yet attached to the hypothesis, attached elsewhere or not: an episode may support several hypotheses, and a joined or an analyst's hypothesis must be able to collect facts already filed under others.
+
+### 5.2c Joining facts filed under different hypotheses (v3.5)
+
+When an episode supports something and the facts on file under the risk sit under at least two hypotheses (`join_after` facts, this one included), the layer asks once (`hypothesis.join`): is there ONE mechanism, possibly a causal chain, that explains this fact and a fact under a different hypothesis better than they explain them apart? Not a join: a summary or list of the hypotheses, a generalisation, a coincidence with no route from one fact to the other. A joined claim is articulated (author `system`, never Lambda) with `joins` naming the hypotheses it ties, and is assessed against the episode like a given hypothesis (fit, reach, baselines). Its other facts are not inherited: the other layer's look-back re-reads them against it, so its standing is built from proper assessments. The layer does not ask again for hypotheses an earlier join covers.
+
 ### 5.6 Mission context use
 
 The layer retrieves from mission documents what each judgment needs (sources' credibility, rules, history). Risks are used exactly as stored: by id, with their sentence and polarity. A retired risk is never a completion target.

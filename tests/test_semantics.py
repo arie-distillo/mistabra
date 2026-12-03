@@ -380,18 +380,22 @@ def test_input_hash_covers_the_operational_context_and_detail(mission, op):
     assert a == core.assess(mission, op, ti).provenance.input_hash and len({a, b, c}) == 3
 
 
-def test_assessment_sees_only_touched_and_closest_held_hypotheses(mission, op):
+def test_every_held_hypothesis_under_the_risk_gets_a_verdict_touched_ones_first(mission, op):
+    """v0.6: no filter by default. The v0.4 filter (triage's picks, then the closest in wording) kept facts away from the
+    hypotheses they belonged to (a logger gap never shown the door hypothesis), so weak signals could not add up."""
     from mistabra.core.types import Hypothesis
     many = tuple(Hypothesis(id=f"X{i}", risk_id="attack", claim=f"Unrelated mechanism number {i} about parking fines", author="system",
                             status="proposed") for i in range(20))
-    seen = []
-    over = {"episode.triage": {"relevant": True, "confidence": 0.9, "touches": ["H_centre"], "content": {"summary": "s"}},
-            "episode.assess": lambda d: (seen.append(d), {"relevant": False})[1]}
-    make_core(over).assess(mission, op.model_copy(update={"hypotheses": op.hypotheses + many}),
-                           TrajectoryInput(episode=ep("Someone photographed homes on Elm Street at night.")))
-    d = next(x for x in seen if x["risk_text"].startswith("Hateful"))
-    ids = [h["id"] for h in d["held_hypotheses"]]
-    assert ids[0] == "H_centre" and "H_elm" in ids and not any(i.startswith("X") for i in ids) and len(ids) <= 6
+    for max_held, expect_all in ((None, True), (6, False)):
+        seen = []
+        over = {"episode.triage": {"relevant": True, "confidence": 0.9, "touches": ["H_centre"], "content": {"summary": "s"}},
+                "episode.assess": lambda d, seen=seen: (seen.append(d), {"relevant": False})[1]}
+        make_core(over, max_held=max_held).assess(mission, op.model_copy(update={"hypotheses": op.hypotheses + many}),
+                                                  TrajectoryInput(episode=ep("Someone photographed homes on Elm Street at night.")))
+        d = next(x for x in seen if x["risk_text"].startswith("Hateful"))
+        ids = [h["id"] for h in d["held_hypotheses"]]
+        assert ids[0] == "H_centre" and "H_elm" in ids
+        assert (len([i for i in ids if i.startswith("X")]) == 20) if expect_all else (not any(i.startswith("X") for i in ids) and len(ids) <= 6)
 
 
 def test_a_given_held_hypothesis_is_sharpened_too_counting_inherited_facts(mission, op):
@@ -405,3 +409,49 @@ def test_a_given_held_hypothesis_is_sharpened_too_counting_inherited_facts(missi
     a = make_core(over).assess(mission, _with_facts(op, 2, [child]), TrajectoryInput(episode=ep(HOODED, eid="old"), hypothesis="H_elm2"))
     assert len(calls) == 1 and calls[0]["claim"] == "A sharper Elm Street claim"
     assert [g.target.hypothesis.refines for g in a.groups] == [None, "H_elm2"]
+
+
+# ---------------------------------------------------------------- joining (v0.6, §5.2c)
+def _two_mechanisms(op):
+    from mistabra.core.types import Hypothesis, SignalContent, StoredTrajectory
+    hyps = (Hypothesis(id="N_door", risk_id="attack", claim="Someone props the Community Centre side door open at night", author="system",
+                       status="proposed"),
+            Hypothesis(id="N_car", risk_id="attack", claim="A car scouts Elm Street homes after midnight", author="system", status="proposed"))
+    trs = (StoredTrajectory(id="T1-e1-N_door", episode_id="e1", hypothesis_id="N_door", risk_id="attack", score=0.2, fit=0.5, reach=0.3,
+                            signal=SignalContent(summary="side door found propped open at 06:00")),
+           StoredTrajectory(id="T2-e2-N_car", episode_id="e2", hypothesis_id="N_car", risk_id="attack", score=0.2, fit=0.5, reach=0.3,
+                            signal=SignalContent(summary="a grey car circled Elm Street at 01:30")))
+    return op.model_copy(update={"hypotheses": op.hypotheses + hyps, "trajectories": op.trajectories + trs})
+
+
+def test_facts_under_different_hypotheses_are_joined_into_one_mechanism(mission, op):
+    asked = []
+
+    def assess(d):
+        if d.get("given_hypothesis"):        # the joined claim, assessed against this episode like any given hypothesis
+            return {"given": {"stance": "supports", "fit": 0.7, "reach": 0.4, "rationale": "the same night route"}}
+        return {"stored": [{"hypothesis_id": "N_car", "stance": "supports", "confidence": 0.9, "fit": 0.5, "reach": 0.3}]}
+    over = {"episode.assess": assess,
+            "hypothesis.join": lambda d: (asked.append(d), {"claim": "A crew drives to Elm Street at night and enters the centre "
+                                                                     "by a side door it props open", "facts": [0, 1, 2], "why": "one route"})[1]}
+    a = make_core(over).assess(mission, _two_mechanisms(op), TrajectoryInput(episode=ep(HOODED, eid="e3")))
+    joined = [g for g in a.groups if g.target.hypothesis.joins]
+    assert len(asked) == 1 and asked[0]["facts"][-1]["new"]
+    assert joined and set(joined[0].target.hypothesis.joins) == {"N_door", "N_car"}
+    t = joined[0].target
+    assert t.hypothesis.origin == "articulated" and not t.lambda_hypothesis and t.fit == 0.7 and joined[0].baselines is not None
+
+
+def test_no_join_without_a_mechanism_or_when_one_already_covers_them(mission, op):
+    over = {"episode.assess": {"stored": [{"hypothesis_id": "N_car", "stance": "supports", "confidence": 0.9, "fit": 0.5, "reach": 0.3}]},
+            "hypothesis.join": {"claim": None, "facts": [], "why": "coincidence"}}
+    a = make_core(over).assess(mission, _two_mechanisms(op), TrajectoryInput(episode=ep(HOODED, eid="e3")))
+    assert not any(g.target.hypothesis.joins for g in a.groups)
+    from mistabra.core.types import Hypothesis
+    covered = _two_mechanisms(op)
+    covered = covered.model_copy(update={"hypotheses": covered.hypotheses + (Hypothesis(
+        id="N_join", risk_id="attack", claim="one crew", author="system", status="proposed", joins=("N_door", "N_car")),)})
+    asked = []
+    over["hypothesis.join"] = lambda d: (asked.append(d), {"claim": None})[1]
+    make_core(over).assess(mission, covered, TrajectoryInput(episode=ep(HOODED, eid="e3")))
+    assert asked == []                   # N_car is already covered by a join: not asked again

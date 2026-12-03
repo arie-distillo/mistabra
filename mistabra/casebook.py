@@ -85,11 +85,13 @@ class Ingested:
 
 class Casebook:
     def __init__(self, core: Core, mission: MissionContext, operational: OperationalContext | None = None, *,
-                 path: str | Path | None = None, lookback: bool = True, window: int = 8, per_hypothesis: int = 3,
+                 path: str | Path | None = None, lookback: bool = True, window: int = 20, per_hypothesis: int = 4,
                  lookback_budget: int | None = None):
         """`lookback_budget`: at most this many re-assessments over the Casebook's life (each costs 2-3 model calls);
-        None = no limit. `window`: how many recent unattached episodes are candidates; `per_hypothesis`: how many of them
-        a new hypothesis re-reads at most."""
+        None = no limit. `window`: how many recent episodes are candidates for a look-back (v0.6: every episode not yet
+        attached to that hypothesis, whether or not it supports another one: an episode may support several hypotheses, and
+        a hypothesis that joins several facts, or the analyst's own, must be able to collect them); `per_hypothesis`: how
+        many of them a new hypothesis re-reads at most."""
         self.core, self.mission = core, mission
         self.lookback_on, self.window, self.per_hypothesis = lookback, window, per_hypothesis
         self.lookback_budget = lookback_budget
@@ -132,7 +134,7 @@ class Casebook:
         return hid
 
     def look_back(self, hid: str) -> tuple[list[LookBack], list]:
-        """Re-read the recent unattached episodes for one hypothesis (as `ingest` does for the hypotheses it creates).
+        """Re-read the recent episodes not yet attached to one hypothesis (as `ingest` does for the hypotheses it creates).
         Returns the trajectories found and the model call records. Costs one fast call plus 2-3 calls per re-read."""
         h = self.hypothesis(hid)
         if h is None:
@@ -231,9 +233,10 @@ class Casebook:
         for h in new:
             if self.lookback_budget is not None and self.lookback_budget <= 0:
                 break
-            cands = [u for u in self.unattached[-self.window:]]
+            mine = {t.episode_id for t in self.trs if t.hypothesis_id == h.id and t.role == "primary"}
+            cands = [{"episode": e.model_dump(mode="json")} for e in self.episodes() if e.id not in mine][-self.window:]
             if not cands:
-                break
+                continue
             picked = self._pick(h, cands)
             if self.lookback_budget is not None:
                 picked = picked[: self.lookback_budget]
@@ -309,7 +312,7 @@ class Casebook:
         self.hyps.append(Hypothesis(id=hid, risk_id=risk_id, claim=ref.claim, entities=ref.entities, author="analyst" if given else "system",
                                     role=role, is_lambda=lam and role == "primary",
                                     status="open" if given else "proposed", baseline_of=(baseline_of,) if baseline_of else (),
-                                    refines=ref.refines))
+                                    refines=ref.refines, joins=ref.joins))
         return hid
 
     # ================================================================ analyst decisions

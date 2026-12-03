@@ -219,7 +219,7 @@ class Core:
         def held_view(h):
             return {"id": h.id, "claim": h.claim, "status": h.status, "refines": h.refines, "evidence": evidence(h.id),
                     "baselines": [{"id": b.id, "claim": b.claim} for b in baselines_of.get(h.id, [])]}
-        out = self.gw.call("episode.assess", {
+        assess_in = {
             "risk_text": risk.text, "context": ctx, "pointed": pointed,
             "episode": {"text": ep.text, "source": ep.source, "credibility": ep.credibility, "occurred": ep.occurred},
             "signal": None if ti.signal is None else ({**ti.signal.content.model_dump(), "note": ti.signal.note} if ti.signal.content else {"note": ti.signal.note}),
@@ -232,7 +232,8 @@ class Core:
             "precedents": [{"claim": known[t.hypothesis_id].claim if t.hypothesis_id in known else "", "rationale": t.rationale,
                             "fit": t.fit, "reach": t.reach} for t in precedents],
             "max_new": 0 if given_claim else self.settings.max_trajectories,
-            "max_new_baselines": self.settings.max_baselines}, recorder=run.rec)
+            "max_new_baselines": self.settings.max_baselines}
+        out = self.gw.call("episode.assess", assess_in, recorder=run.rec)
 
         entries: list[_Entry] = []
         if given_claim is not None:
@@ -279,6 +280,7 @@ class Core:
                                                     refines=n.refines if n.refines in known else None), "supports", n))
             entries = [e for e in entries if include_rejected or e.href.status != "rejected"]
             entries += self._sharpen(op, ep, risk, known, entries, seen, run)
+            entries += self._join(op, ep, risk, known, entries, seen, assess_in, signal, run)
             if not entries:
                 return []
         if signal is None:   # pointed at by the analyst, triage did not see a signal: the layer articulates it
@@ -303,6 +305,8 @@ class Core:
         validation retries and most of the cost. A restatement of an unseen held claim is still caught by claim matching."""
         n = self.settings.max_held
         by_id = {h.id: h for h in held}
+        if n is None:   # v0.6: every hypothesis held under the risk gets a verdict; triage's picks come first
+            return [by_id[i] for i in dict.fromkeys(touches) if i in by_id] + [h for h in held if h.id not in set(touches)]
         out = [by_id[i] for i in dict.fromkeys(touches) if i in by_id][:n]
         if len(out) < n:
             words = {w.lower() for w in _TOKEN.findall(text) if len(w) > 3}
@@ -346,6 +350,55 @@ class Core:
             seen.add(_norm(claim))
             out.append(_Entry(HypothesisRef(origin="articulated", claim=claim, entities=h.entities, refines=h.id), "supports", e.verdict))
         return out
+
+    # ---------------------------------------------------------------- joining (v0.6, spec §5.2c)
+    def _join(self, op: OperationalContext, ep: Episode, risk: Risk, known: dict, entries: list, seen: set, assess_in: dict,
+              signal, run: _Run) -> list:
+        """Weak signals rarely each point at their own mechanism: they are often links of one chain, or traces of one cause,
+        filed under different hypotheses because each hypothesis was written from the episode that raised it. When this
+        episode supports something and the facts on file under the risk sit under at least two hypotheses, ask once: is
+        there ONE mechanism that explains this fact and facts under a different hypothesis? A joined claim is then assessed
+        against this episode like any given hypothesis (fit, reach, baselines); the other layer's look-back re-reads the
+        other facts against it, so its standing is built from proper assessments, never inherited scores. Not asked again
+        for hypotheses an earlier join already covers."""
+        st = self.settings
+        sup = [e for e in entries if e.stance == "supports"]
+        if not st.join or not sup:
+            return []
+        covered = {j for h in known.values() for j in h.joins} | {h.id for h in known.values() if h.joins}
+        if all(e.href.id and e.href.id in covered for e in sup):
+            return []
+        facts, owners = [], []
+        for h in known.values():
+            if h.status == "rejected" or h.role != "primary":
+                continue
+            for t in op.attached(h.id):
+                if t.stance == "supports" and t.status != "rejected" and t.episode_id != ep.id:
+                    facts.append({"fact": t.signal.summary or t.rationale[:200], "hypothesis": h.claim, "episode": t.episode_id})
+                    owners.append(h.id)
+        facts, owners = facts[-st.max_evidence * 2:], owners[-st.max_evidence * 2:]
+        here = (signal.content.summary if signal is not None and signal.content.summary else ep.text)
+        e0 = sup[0]
+        if len({*owners, e0.href.id or _norm(e0.href.claim)}) < 2 or len({f["episode"] for f in facts} | {ep.id}) < st.join_after:
+            return []
+        shown = [{"index": i, "fact": f["fact"], "hypothesis": f["hypothesis"]} for i, f in enumerate(facts)]
+        shown.append({"index": len(facts), "fact": here, "hypothesis": e0.href.claim, "new": True})
+        r = self.gw.call("hypothesis.join", {"risk_text": risk.text, "context": assess_in.get("context"), "facts": shown}, recorder=run.rec)
+        claim = (r.claim or "").strip()
+        idx = [i for i in dict.fromkeys(r.facts) if 0 <= i <= len(facts)]
+        if not claim or len(facts) not in idx or _norm(claim) in seen or any(_norm(claim) == _norm(k.claim) for k in known.values()):
+            return []
+        joined = sorted({owners[i] for i in idx if i < len(facts)} | ({e0.href.id} if e0.href.id else set()))
+        if len(set(joined) | ({None} if not e0.href.id else set())) < 2:
+            return []
+        evidence = [f"(supports) {facts[i]['fact']}" for i in idx if i < len(facts)]
+        v = self.gw.call("episode.assess", {**assess_in, "given_hypothesis": {"claim": claim, "evidence": evidence, "baselines": []},
+                                            "held_hypotheses": [], "max_new": 0}, recorder=run.rec).given
+        if v is None or v.stance != "supports":
+            return []
+        seen.add(_norm(claim))
+        return [_Entry(HypothesisRef(origin="articulated", claim=claim, entities=tuple(v.entities) if getattr(v, "entities", None) else (),
+                                     joins=tuple(joined)), "supports", v)]
 
     # ---------------------------------------------------------------- one target
     @staticmethod
@@ -392,7 +445,7 @@ class Core:
             fit, reach, score = round(min(v.fit, 0.3), 3), 0.0, 0.0
         else:
             best_b = max((b.fit for b in baselines), default=0.0)
-            tailored = e.href.origin == "articulated" and not e.href.refines   # written from this episode alone
+            tailored = e.href.origin == "articulated" and not e.href.refines and not e.href.joins   # written from this episode alone
             if tailored and self.settings.new_hypothesis_score == "margin":
                 score = score_margin(reach, fit - best_b, signal.content.specificity, ep.credibility)
             else:

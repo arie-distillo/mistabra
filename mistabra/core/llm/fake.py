@@ -254,6 +254,20 @@ class FakeProvider:
     def _hypothesis_sharpen(self, d):
         return {"sharper_claim": None, "why": "fake: never sharpens"}
 
+    def _hypothesis_join(self, d):
+        """Joins the new fact with the earlier facts that share a content word with it, when they sit under at least two
+        hypotheses; otherwise no join."""
+        facts = d.get("facts") or []
+        if len(facts) < 2:
+            return {"claim": None, "facts": [], "why": "fake: too few facts"}
+        new = facts[-1]
+        words = keys(new["fact"])
+        tied = [f for f in facts[:-1] if words & keys(f["fact"])]
+        if not tied or len({f["hypothesis"] for f in tied + [new]}) < 2:
+            return {"claim": None, "facts": [], "why": "fake: nothing ties them"}
+        return {"claim": "One chain links " + "; ".join(f["fact"][:50] for f in tied[:2] + [new]),
+                "facts": [f["index"] for f in tied] + [new["index"]], "why": "fake: shared words"}
+
     # ---- standing
     def _standing_judge(self, d):
         def nor(ts):
