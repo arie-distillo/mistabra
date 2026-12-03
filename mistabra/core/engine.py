@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 
 from .llm import Gateway, LLMAuthError, LLMError, Recorder, make_backend
-from .llm.prompts import BaselinesOut, GivenVerdict
+from .llm.prompts import BaselinesOut, GivenUnrelated
 from .scoring import score_margin, noisy_or, score_from, uses, weight_of
 from .settings import Settings
 from .types import (AssessedTrajectory, Assessment, AssessmentGroup, Episode, Hypothesis, HypothesisDraft, HypothesisRef,
@@ -235,7 +235,7 @@ class Core:
 
         entries: list[_Entry] = []
         if given_claim is not None:
-            v = out.given or GivenVerdict(rationale="The model returned no assessment of the given hypothesis.")
+            v = out.given or GivenUnrelated(stance="unrelated", rationale="The model returned no assessment of the given hypothesis.")
             href = (HypothesisRef(origin="given", id=given_h.id, version=given_h.version, claim=given_h.claim, entities=given_h.entities,
                                   status=given_h.status) if given_h else HypothesisRef(origin="given", claim=given_claim, entities=tuple(v.entities)))
             entries.append(_Entry(href, "neutral" if v.stance == "unrelated" else v.stance, v))   # the analyst asked: always answered

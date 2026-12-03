@@ -312,7 +312,7 @@ def test_a_supported_hypothesis_without_its_scores_or_baselines_is_sent_back():
     full = {"fit": 0.6, "reach": 0.3, "rationale": "r", "baselines": {"new": [{"claim": "routine", "fit": 0.3}]}}
     with pytest.raises(ValidationError) as e:
         AssessOut.model_validate({"new": [{"claim": "the logger masks a compressor fault"}]})
-    assert "fit, reach, baselines" in str(e.value)
+    assert {err["loc"][-1] for err in e.value.errors()} == {"fit", "reach", "baselines"}
     with pytest.raises(ValidationError):
         AssessOut.model_validate({"new": [{**full, "claim": "c", "baselines": {"assessed": [], "new": []}}]})
     with pytest.raises(ValidationError):
@@ -325,6 +325,16 @@ def test_a_supported_hypothesis_without_its_scores_or_baselines_is_sent_back():
                                               {"hypothesis_id": "H2", "stance": "weakens", "fit": 0.1, "rationale": "r"}],
                                    "new": [{**full, "claim": "c"}]})
     assert ok.new[0].fit == 0.6 and ok.stored[1].fit == 0.1
+
+
+def test_the_schema_the_model_sees_requires_scores_and_baselines_where_they_count():
+    from mistabra.core.llm.prompts import AssessOut
+    d = AssessOut.model_json_schema()["$defs"]
+    for name in ("NewHypothesis", "StoredSupports", "GivenSupports"):
+        assert {"fit", "reach", "baselines"} <= set(d[name]["required"]) and d[name]["properties"]["fit"]["exclusiveMinimum"] == 0
+    assert "fit" in d["StoredWeakens"]["required"] and d["StoredUnrelated"]["required"] == ["hypothesis_id"]
+    v = AssessOut.model_validate({"stored": [{"hypothesis_id": "H1"}, '{"hypothesis_id": "H2", "stance": "weakens", "fit": 0.1}']})
+    assert [x.stance for x in v.stored] == ["unrelated", "weakens"]        # no stance: unrelated; an item sent as a string: decoded
 
 
 def test_an_incomplete_answer_is_sent_back_and_completed():

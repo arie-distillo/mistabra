@@ -11,9 +11,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Discriminator, Field, Tag, field_validator, model_validator
 
 
 # ---------------------------------------------------------------- output schemas
@@ -121,7 +121,41 @@ class BaselinesOut(Out):
         return data
 
 
-class _Assessment(Out):
+def _has_baselines(a, stance: str):
+    """A supported hypothesis needs at least one ordinary explanation: the assessed stored ones or a new one. The schema
+    can require the `baselines` object but not "one of its two lists is not empty", so this check stays."""
+    if not (a.baselines.assessed or a.baselines.new):
+        raise ValueError(f"a hypothesis the episode {stance} needs baselines: assess the listed ones, or add at least one "
+                         "ordinary explanation")
+    return a
+
+
+# One shape per stance (0.4.4). The output schema the model receives used to mark fit, reach and baselines optional for
+# every verdict, because an unrelated one needs none of them; Qwen 3.5 (2026-12-02) followed the schema and left them
+# out of supported and new hypotheses, and the defaults recorded "supports, fit 0" links that had beaten nothing. Now a
+# supporting verdict's schema requires them (fit above 0), a weakening one requires fit, an unrelated one stays minimal;
+# a verdict without a stance is read as the default stance of its place (stored: unrelated, given: supports).
+class _Supports(Out):
+    fit: float = Field(gt=0, le=1, description="how well the hypothesis explains the episode, above 0")
+    reach: float = Field(ge=0, le=1, description="how far toward the risk the episode reaches")
+    baselines: BaselinesOut = Field(description="the ordinary explanations weighed: the listed ones assessed, and/or new ones")
+    rationale: str = ""
+    missing: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self):
+        return _has_baselines(self, "supports")
+
+
+class _Weakens(Out):
+    fit: float = Field(ge=0, le=1, description="how consistent the episode still is with the hypothesis (low)")
+    reach: float = 0.0
+    rationale: str = ""
+    missing: list[str] = Field(default_factory=list)
+    baselines: BaselinesOut = Field(default_factory=BaselinesOut)
+
+
+class _Unrelated(Out):
     fit: float = 0.0
     reach: float = 0.0
     rationale: str = ""
@@ -129,53 +163,60 @@ class _Assessment(Out):
     baselines: BaselinesOut = Field(default_factory=BaselinesOut)
 
 
-def _complete(a, stance: str):
-    """A supported hypothesis must come with its fit (above 0), reach and at least one ordinary explanation (baselines);
-    a weakened one with its fit. These are what the score is made of; a missing rationale only leaves the "why" empty. Live runs (Qwen 3.5, 2026-12-02) proposed new hypotheses
-    with only a claim: the defaults filled in fit 0, reach 0, no rationale and no baselines, and the layer recorded
-    "supports, score 0" links that had beaten nothing. Raising here sends the answer back to the model with the list of
-    what is missing (OUTPUT_RETRIES times) instead of recording a judgment the model never made."""
-    if stance not in ("supports", "weakens"):
-        return a
-    given = a.model_fields_set
-    missing = [f for f in ("fit", "reach") if f not in given and (f == "fit" or stance == "supports")]
-    if stance == "supports" and "fit" in given and a.fit <= 0:
-        missing.append("fit above 0 (an episode that supports a hypothesis fits it at least a little)")
-    if stance == "supports" and not (a.baselines.assessed or a.baselines.new):
-        missing.append("baselines (assess the listed ones, or add at least one ordinary explanation)")
-    if missing:
-        raise ValueError(f"a hypothesis the episode {stance} needs: {', '.join(missing)}")
-    return a
-
-
-class StoredVerdict(_Assessment):
+class _Stored(Out):
     hypothesis_id: str
-    stance: Literal["supports", "weakens", "unrelated"] = "unrelated"
     confidence: float = 0.8                  # that the stance is right
     revised_claim: str | None = None         # the corrected mechanism, when the evidence shows it works differently
 
-    @model_validator(mode="after")
-    def _check(self):
-        return _complete(self, self.stance)
+
+class StoredSupports(_Supports, _Stored):
+    stance: Literal["supports"]
 
 
-class NewHypothesis(_Assessment):
+class StoredWeakens(_Weakens, _Stored):
+    stance: Literal["weakens"]
+
+
+class StoredUnrelated(_Unrelated, _Stored):
+    stance: Literal["unrelated"] = "unrelated"
+
+
+class _GivenBase(Out):
+    entities: list[str] = Field(default_factory=list)
+
+
+class GivenSupports(_Supports, _GivenBase):
+    stance: Literal["supports"] = "supports"
+
+
+class GivenWeakens(_Weakens, _GivenBase):
+    stance: Literal["weakens"]
+
+
+class GivenUnrelated(_Unrelated, _GivenBase):
+    stance: Literal["unrelated"]
+
+
+def _stance_of(default: str):
+    def pick(v):
+        if isinstance(v, str):
+            v = _loads(v)
+        s = v.get("stance") if isinstance(v, dict) else getattr(v, "stance", None)
+        return s if s in ("supports", "weakens", "unrelated") else default
+    return pick
+
+
+StoredVerdict = Annotated[Annotated[StoredSupports, Tag("supports")] | Annotated[StoredWeakens, Tag("weakens")]
+                          | Annotated[StoredUnrelated, Tag("unrelated")], Discriminator(_stance_of("unrelated"))]
+GivenVerdict = Annotated[Annotated[GivenSupports, Tag("supports")] | Annotated[GivenWeakens, Tag("weakens")]
+                         | Annotated[GivenUnrelated, Tag("unrelated")], Discriminator(_stance_of("supports"))]
+
+
+class NewHypothesis(_Supports):
+    """A new hypothesis is proposed because the episode supports it: fit, reach and baselines are required."""
     claim: str
     entities: list[str] = Field(default_factory=list)
     refines: str | None = None               # id of the held hypothesis whose mechanism this one corrects
-
-    @model_validator(mode="after")
-    def _check(self):
-        return _complete(self, "supports")      # a new hypothesis is proposed because the episode supports it
-
-
-class GivenVerdict(_Assessment):
-    stance: Literal["supports", "weakens", "unrelated"] = "supports"
-    entities: list[str] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def _check(self):
-        return _complete(self, self.stance)
 
 
 class AssessOut(Out):
@@ -252,7 +293,7 @@ PROMPTS: dict[str, Prompt] = {
         "- If relevant, content: what in the episode connects it to the risk. " + CONTENT + " why: one sentence.\n"
         "Schema: {\"relevant\":bool,\"confidence\":0-1,\"radar\":int|null,\"touches\":[str],\"why\":str,\"content\":{...}|null}",
         TriageOut, "fast"),
-    "episode.assess": Prompt("episode.assess", "7", ANALYST,
+    "episode.assess": Prompt("episode.assess", "8", ANALYST,
         "Assess the episode against the risk and the hypotheses held about it (episode -> signal -> hypothesis -> risk).\n"
         "- signal: if both INPUT signal and detected_signal are null, articulate what in the episode connects it to the risk (or to the "
         "given hypothesis) as signal content; otherwise return null. " + CONTENT + "\n"
