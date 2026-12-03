@@ -457,3 +457,12 @@ def test_call_log_is_read_from_the_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("MISTABRA_FAILURE_LOG", str(tmp_path / "failures.jsonl"))
     s = Settings.from_env()
     assert s.call_log == tmp_path / "calls.jsonl" and s.failure_log == tmp_path / "failures.jsonl"
+
+
+def test_a_log_variable_may_name_a_folder_one_file_per_run(tmp_path, monkeypatch):
+    from mistabra.core.settings import Settings
+    monkeypatch.setenv("MISTABRA_CALL_LOG", str(tmp_path / "logs"))
+    monkeypatch.setenv("MISTABRA_FAILURE_LOG", str(tmp_path / "f.jsonl"))
+    s = Settings.from_env()
+    assert s.call_log.parent == tmp_path / "logs" and s.call_log.name.startswith("calls-") and s.call_log.suffix == ".jsonl"
+    assert s.failure_log == tmp_path / "f.jsonl"            # a file name: appended to, as before

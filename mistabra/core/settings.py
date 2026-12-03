@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -48,6 +49,17 @@ def describe_key(provider: str) -> str:
 def _truthy(v: str | None) -> bool:
     return (v or "").strip().lower() not in ("", "0", "false", "no")
 
+
+
+def _log_path(value: str | None, kind: str) -> Path | None:
+    """MISTABRA_CALL_LOG / MISTABRA_FAILURE_LOG: a file (appended to), or a folder — an existing one, or a path without
+    an extension, or one ending in a separator — which gets a new file per run: <folder>/<kind>-<YYYYMMDD-HHMMSS>.jsonl."""
+    if not value:
+        return None
+    p = Path(value)
+    if p.is_dir() or not p.suffix or value.endswith(("/", "\\")):
+        return p / f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+    return p
 
 @dataclass
 class Settings:
@@ -108,8 +120,8 @@ class Settings:
             standing=e.get("MISTABRA_STANDING", "noisy_or"),
             max_tokens=int(e.get("MISTABRA_MAX_TOKENS") or 4000),
             reasoning=e.get("MISTABRA_REASONING") or None,
-            failure_log=Path(e["MISTABRA_FAILURE_LOG"]) if e.get("MISTABRA_FAILURE_LOG") else None,
-            call_log=Path(e["MISTABRA_CALL_LOG"]) if e.get("MISTABRA_CALL_LOG") else None,
+            failure_log=_log_path(e.get("MISTABRA_FAILURE_LOG"), "failures"),
+            call_log=_log_path(e.get("MISTABRA_CALL_LOG"), "calls"),
             concurrency=int(e.get("MISTABRA_CONCURRENCY") or 8),
             temperature=float(e.get("MISTABRA_TEMPERATURE") or 0.0),
             new_hypothesis_score=e.get("MISTABRA_NEW_HYPOTHESIS_SCORE", "fit"),
