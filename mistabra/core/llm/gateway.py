@@ -223,6 +223,8 @@ class Gateway:
                     err = LLMTransportError(f"{task}: HTTP {e.status_code}: {str(e.body)[:200]}")
                 else:
                     err = LLMError(f"{task}: HTTP {e.status_code}: {str(e.body)[:300]}")
+            elif isinstance(e, UnexpectedModelBehavior) and "Invalid response from" in str(e):
+                err = LLMTransportError(f"{task}: {e}")   # an empty or broken HTTP reply (OpenRouter, 2026-12-03): retried
             elif isinstance(e, UnexpectedModelBehavior):
                 err = LLMOutputError(f"{task}: {e}")
             elif isinstance(e, ModelAPIError):

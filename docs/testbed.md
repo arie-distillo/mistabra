@@ -13,7 +13,7 @@ python -m testbed.run --live --only miss_ --jobs 6  # a subset, scenarios in par
 ```
 
 Each run writes `testbed/reports/<stamp>-*.json` and `.md`, plus `<stamp>-calls.jsonl` with every model prompt and
-answer. `--max-calls` (default 1500 per run) stops a run that grows beyond budget.
+answer. `--max-calls` (default 4000 per run) stops a run that grows beyond budget.
 
 | Id | What it measures | Cases |
 | --- | --- | --- |

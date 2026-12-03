@@ -93,7 +93,7 @@ def run(settings_overrides: dict, only: list[str], log=print, jobs: int = 4, loo
     return {"settings": {"provider": core.provider.name, "model": settings.model, "fast_model": settings.fast_model, "standing": settings.standing,
                          "new_hypothesis_score": settings.new_hypothesis_score, "label": label,
                          "proposed_weight": settings.proposed_weight}, "llm": dict(core.gw.stats), "seconds": round(time.time() - t0, 1),
-            "metrics": metrics, "scenarios": [asdict(r) for r in results]}
+            "metrics": metrics, "scenarios": [asdict(r) for r in results if r is not None]}
 
 
 def markdown(reports: list[dict]) -> str:
@@ -164,8 +164,8 @@ def main(argv=None) -> int:
     ap.add_argument("--only", action="append", default=[], help="run scenarios whose id contains this text (repeatable)")
     ap.add_argument("--cache", help="SQLite file caching model outputs across runs")
     ap.add_argument("--jobs", type=int, default=4, help="scenarios run in parallel (default 4)")
-    ap.add_argument("--max-calls", type=int, default=1500,
-                    help="stop a run (one standing mode, one repeat) after this many model calls; cache hits are free (default 1500)")
+    ap.add_argument("--max-calls", type=int, default=4000,
+                    help="stop a run (one standing mode, one repeat) after this many model calls; cache hits are free (default 4000)")
     ap.add_argument("--compare-score", action="store_true",
                     help="also run with new hypotheses scored by margin over ordinary explanations (option B)")
     ap.add_argument("--no-lookback", action="store_true", help="do not re-submit earlier unattached episodes against new hypotheses")
