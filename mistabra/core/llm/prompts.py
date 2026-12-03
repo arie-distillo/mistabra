@@ -297,9 +297,11 @@ _SCALE = ("Use the whole scale: 0 = refuted; 0.05-0.2 = a single weak or unconfi
 # (a bakery opening at 4 a.m.) taken although the cuts start at 1 a.m., and "(Fact 0, Fact 2)" left in claims.
 CLAIM_RULE = ("A claim states how the event itself came about: the cause and the route by which it acts. When the risk is that a "
               "cause is misidentified, a hypothesis is a candidate for the real cause, never a story about how the cause was "
-              "investigated or who blamed what. Every actor, object, step, place and time in the claim must be shown by the episode "
-              "or a listed fact; a fact that contradicts a detail (a time, a place, a quantity) rules that mechanism out rather "
-              "than being overlooked. Never refer to facts by number or index.")
+              "investigated or who blamed what. A hypothesis may conjecture how the facts connect (that is its purpose: an early "
+              "signal is worth a hypothesis before anything confirms it), but every concrete particular it names (who, which "
+              "object or system, where, when, how much, with what motive) must come from the episode or a listed fact: never invent "
+              "particulars. A fact that contradicts a detail (a time, a place, a quantity) rules that mechanism out rather than "
+              "being overlooked. Never refer to facts by number or index.")
 
 
 PROMPTS: dict[str, Prompt] = {
@@ -325,7 +327,7 @@ PROMPTS: dict[str, Prompt] = {
 
         "Schema: {\"relevant\":bool,\"confidence\":0-1,\"radar\":int|null,\"touches\":[str],\"why\":str,\"content\":{...}|null}",
         TriageOut, "fast"),
-    "episode.assess": Prompt("episode.assess", "12", ANALYST,
+    "episode.assess": Prompt("episode.assess", "13", ANALYST,
         "Assess the episode against the risk and the hypotheses held about it (episode -> signal -> hypothesis -> risk).\n"
         "- signal: if both INPUT signal and detected_signal are null, articulate what in the episode connects it to the risk (or to the "
         "given hypothesis) as signal content; otherwise return null. " + CONTENT + "\n"
@@ -390,7 +392,7 @@ PROMPTS: dict[str, Prompt] = {
         "\"new\":[{\"claim\":str,\"entities\":[str],\"fit\":0-1,\"reach\":0-1,\"rationale\":str,\"missing\":[str],\"baselines\":B}]} where "
         "B = {\"assessed\":[{\"baseline_id\":str,\"fit\":0-1,\"ordinary_outcome\":str,\"rationale\":str}],"
         "\"new\":[{\"claim\":str,\"ordinary_outcome\":str,\"rationale\":str,\"fit\":0-1}]}", AssessOut, "reasoning"),
-    "hypothesis.sharpen": Prompt("hypothesis.sharpen", "3", ANALYST,
+    "hypothesis.sharpen": Prompt("hypothesis.sharpen", "4", ANALYST,
         "A hypothesis has gathered several supporting facts; the last one is new. Read the claim and the facts together and ask: do "
         "they show the mechanism more specifically than the claim states (who or what is involved, through which route, by which "
         "means), or show that it works differently? A vague claim ('a chemical leak near Mill Road', 'a vulnerability in the "
@@ -398,7 +400,7 @@ PROMPTS: dict[str, Prompt] = {
         "actors, systems, routes and means the facts show, and nothing the facts do not support. " + CLAIM_RULE + " If the claim "
         "already says what the facts show, return null. why: one sentence naming the facts that make it sharper. "
         "Schema: {\"sharper_claim\":str|null,\"why\":str}", SharpenOut, "reasoning"),
-    "hypothesis.join": Prompt("hypothesis.join", "3", ANALYST,
+    "hypothesis.join": Prompt("hypothesis.join", "4", ANALYST,
         "Facts on file each support a different hypothesis about the same risk; the last fact is new. Weak signals rarely point at "
         "one mechanism each: they are often links of ONE chain (a delivery leaves a door open, warm air overloads a compressor, a "
         "logger drops out) or several traces of one cause. Read the facts together and ask: is there ONE mechanism, possibly a "
