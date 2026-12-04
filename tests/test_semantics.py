@@ -469,6 +469,7 @@ def test_no_join_without_a_mechanism_or_when_one_already_covers_them(mission, op
 
 
 def test_claim_check_drops_claims_with_unsourced_particulars(mission, op, monkeypatch):
+    from mistabra.core import Settings
     """v0.8: a new claim naming a particular no source states (or that a source contradicts) is not kept."""
     from mistabra.core.llm import fake
     core = make_core()
@@ -477,6 +478,6 @@ def test_claim_check_drops_claims_with_unsourced_particulars(mission, op, monkey
     assert new, "the fake model articulates a hypothesis for this episode"
     monkeypatch.setattr(fake.FakeProvider, "_claim_check", lambda self, d: {
         "details": [{"detail": "management blamed the wine", "shown_by": None}], "contradictions": []}, raising=False)
-    after = make_core().assess(mission, op, TrajectoryInput(episode=ep(HOUSE)))
+    after = make_core(claim_check=True).assess(mission, op, TrajectoryInput(episode=ep(HOUSE)))
     assert not [g for g in after.groups if g.target.hypothesis.origin == "articulated"]
     assert {g.target.hypothesis.id for g in after.groups} == {g.target.hypothesis.id for g in before.groups if g.target.hypothesis.id}

@@ -91,7 +91,7 @@ class Settings:
     max_calls: int | None = None            # stop with an error after this many model calls (cache hits are free)
     sharpen_after: int = 3                  # supporting facts (this episode included) before a held hypothesis is sharpened
     join: bool = True                       # ask whether facts supporting different hypotheses show one mechanism (v0.6, §5.2c)
-    claim_check: bool = True                # check each new, sharpened or joined claim's particulars against its sources (v0.8)
+    claim_check: bool = False               # (off since 0.8.5: rejected every claim live) check each new, sharpened or joined claim's particulars against its sources (v0.8)
     join_after: int = 3                     # supporting facts on file under the risk (this episode included) before a join is asked
     max_evidence: int = 6                   # facts already attached to a hypothesis shown when assessing a new episode
     new_hypothesis_score: str = "fit"        # fit (one formula for all) | margin (option B: a hypothesis written from this
