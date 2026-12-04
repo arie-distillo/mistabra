@@ -518,3 +518,17 @@ def test_no_output_schema_uses_oneOf():
     for p in PROMPTS.values():
         s = json.dumps(TypeAdapter(p.schema).json_schema(schema_generator=GenerateToolJsonSchema))
         assert "oneOf" not in s, p.id
+
+
+def test_strict_output_off_for_anthropic_models_only():
+    """v0.8.4: Anthropic refuses the assessment schema as a strict grammar; other models keep the default."""
+    from pydantic_ai import ToolOutput
+    from mistabra.core import Settings
+    from mistabra.core.llm.gateway import Gateway
+    from mistabra.core.llm.fake import FakeProvider
+    from mistabra.core.llm.prompts import PROMPTS
+    p = PROMPTS["episode.assess"]
+    claude = Gateway(Settings(provider="fake", model="anthropic/claude-sonnet-5.5"), FakeProvider())._output(p, "reasoning")
+    qwen = Gateway(Settings(provider="fake", model="qwen/qwen3.5-27b"), FakeProvider())._output(p, "reasoning")
+    assert isinstance(claude, ToolOutput) and claude.strict is False
+    assert qwen is p.schema

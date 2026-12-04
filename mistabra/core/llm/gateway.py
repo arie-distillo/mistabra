@@ -167,9 +167,21 @@ class Gateway:
         k = (p.id, p.version, tier)
         with self._lock:
             if k not in self._agents:
-                self._agents[k] = Agent(self.backend.model(tier), output_type=p.schema, system_prompt=p.system,
+                self._agents[k] = Agent(self.backend.model(tier), output_type=self._output(p, tier), system_prompt=p.system,
                                         retries=OUTPUT_RETRIES, name=p.id.replace(".", "_"))
             return self._agents[k]
+
+    def _output(self, p, tier: str):
+        """The output tool. v0.8.4: strict (grammar-enforced) tool schemas are off for Anthropic models, whose compiler
+        refuses the assessment schema ("The compiled grammar is too large"); the answer is still validated against the
+        schema and sent back when it does not fit. `Settings.strict_output` = auto (that rule) | on | off. Other models
+        keep the default, so their behaviour (and their cached answers) are unchanged."""
+        mode = getattr(self.settings, "strict_output", "auto") or "auto"
+        off = mode == "off" or (mode == "auto" and self.model_for(tier).lower().startswith(("anthropic/", "claude")))
+        if not off:
+            return p.schema
+        from pydantic_ai import ToolOutput
+        return ToolOutput(p.schema, strict=False)
 
     def call(self, task: str, variables: dict, *, recorder: Recorder | None = None, prompt=None) -> BaseModel:
         """Run one prompt. `prompt` lets a caller outside the layer (the testbed's grader) bring its own versioned prompt."""

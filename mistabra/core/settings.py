@@ -78,6 +78,7 @@ class Settings:
     timeout_s: float = 120.0
     cache_path: Path | None = None          # optional on-disk cache of model outputs (SQLite); in-memory otherwise
     max_tokens: int = 4000                  # per call; thinking models count their reasoning against it
+    strict_output: str = "auto"             # grammar-enforced output tool: auto (off for Anthropic models) | on | off (v0.8.4)
     reasoning: str | None = None            # None = model default | none | low | medium | high (openai / openrouter)
     failure_log: Path | None = None         # append failed model calls (prompt, raw output, error) as JSON lines
     call_log: Path | None = None            # append every model call (prompt, validated output; cached ones too) as JSON lines
@@ -121,6 +122,7 @@ class Settings:
             standing=e.get("MISTABRA_STANDING", "noisy_or"),
             max_tokens=int(e.get("MISTABRA_MAX_TOKENS") or 4000),
             reasoning=e.get("MISTABRA_REASONING") or None,
+            strict_output=e.get("MISTABRA_STRICT_OUTPUT") or "auto",
             failure_log=_log_path(e.get("MISTABRA_FAILURE_LOG"), "failures"),
             call_log=_log_path(e.get("MISTABRA_CALL_LOG"), "calls"),
             concurrency=int(e.get("MISTABRA_CONCURRENCY") or 8),
