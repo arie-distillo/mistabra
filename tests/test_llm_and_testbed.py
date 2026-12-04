@@ -490,3 +490,20 @@ def test_supports_written_stance_first_parses_as_supports():
                     "rationale": "Same mechanism.", "baselines": {"new": [{"claim": "x", "ordinary_outcome": "y",
                                                                           "rationale": "z", "fit": 0.2}]}}]})
     assert a.given.stance == "supports" and a.stored[0].stance == "supports"
+
+
+def test_cache_key_separates_thinking_levels(tmp_path):
+    """v0.8.1: a cached answer given without thinking must not be reused when thinking is on."""
+    from mistabra.core import Settings
+    from mistabra.core.llm.gateway import Gateway
+    from mistabra.core.llm.fake import FakeProvider
+    from mistabra.core.llm.prompts import PROMPTS
+    cache = tmp_path / "c.sqlite"
+    v = {"risk_text": "r", "claim": "c", "sources": []}
+    a = Gateway(Settings(provider="fake", cache_path=cache), FakeProvider())
+    a.call("claim.check", v)
+    b = Gateway(Settings(provider="fake", cache_path=cache, reasoning="low"), FakeProvider())
+    b.call("claim.check", v)
+    c = Gateway(Settings(provider="fake", cache_path=cache, reasoning="none"), FakeProvider())
+    c.call("claim.check", v)
+    assert (a.stats["cached"], b.stats["cached"], c.stats["cached"]) == (0, 0, 1)

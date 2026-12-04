@@ -169,8 +169,10 @@ class Gateway:
         model = self.model_for(p.tier)
         salt = getattr(self.settings, "cache_salt", "") or ""
         temp = getattr(self.settings, "temperature", 0.0) or 0.0
+        think = getattr(self.settings, "reasoning", None)   # v0.8.1: an answer given without thinking is not one given with it
+        think = think if think not in (None, "none") else ""  # (no-thinking keys unchanged, so existing caches stay valid)
         key = hashlib.sha256(f"{p.id}|{p.version}|{self.backend.name}|{model}|{user}"
-                             f"{'|' + salt if salt else ''}{f'|t{temp}' if temp else ''}".encode()).hexdigest()
+                             f"{'|' + salt if salt else ''}{f'|t{temp}' if temp else ''}{f'|r{think}' if think else ''}".encode()).hexdigest()
         t0 = time.perf_counter()
         while True:
             hit = self.cache.get(key)
