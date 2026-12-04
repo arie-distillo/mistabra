@@ -77,6 +77,15 @@ def _raw_answer(messages):
     return None
 
 
+def _tokens(usage) -> dict | None:
+    """Tokens of one call for the call log (v0.8.2): input, output, and the thinking part of the output when reported."""
+    if usage is None:
+        return None
+    det = getattr(usage, "details", None) or {}
+    think = getattr(usage, "output_reasoning_tokens", None) or det.get("reasoning_tokens")
+    return {"in": usage.input_tokens, "out": usage.output_tokens, **({"thinking": think} if think else {})}
+
+
 def _served_by(messages):
     """Who answered, as the provider reports it (OpenRouter: the upstream provider it routed to), for the call log."""
     from pydantic_ai.messages import ModelResponse
@@ -247,19 +256,22 @@ class Gateway:
         retries = max(0, (usage.requests or 1) - 1)
         self._count("retries", retries)
         self.cache.put(key, out.model_dump_json())
-        self._log_call(task, model, user, out.model_dump_json(), False, latency, recorder, retries, retry_reasons, raw, served)
+        self._log_call(task, model, user, out.model_dump_json(), False, latency, recorder, retries, retry_reasons, raw, served,
+                       _tokens(usage))
         if recorder is not None:
             recorder.add(LLMCallRecord(task=task, prompt_version=p.version, model=model, cached=False, ok=True, latency_ms=latency,
                                        tokens_in=usage.input_tokens, tokens_out=usage.output_tokens, retries=retries))
         return out
 
-    def _log_call(self, task, model, user, output, cached, latency, recorder, retries=0, retry_reasons=(), raw=None, served=None):
+    def _log_call(self, task, model, user, output, cached, latency, recorder, retries=0, retry_reasons=(), raw=None, served=None,
+                  tokens=None):
         path = getattr(self.settings, "call_log", None)
         if path is None:
             return
         rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "episode": getattr(recorder, "label", None), "task": task, "model": model,
                "cached": cached, "ms": latency, "retries": retries, "retry_reasons": list(retry_reasons), "prompt": user, "output": json.loads(output),
-               **({"raw": raw} if raw is not None else {}), **({"served_by": served} if served else {})}
+               **({"raw": raw} if raw is not None else {}), **({"served_by": served} if served else {}),
+               **({"tokens": tokens} if tokens else {})}
         with self._lock:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a", encoding="utf-8") as f:
