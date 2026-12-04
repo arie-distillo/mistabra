@@ -507,3 +507,14 @@ def test_cache_key_separates_thinking_levels(tmp_path):
     c = Gateway(Settings(provider="fake", cache_path=cache, reasoning="none"), FakeProvider())
     c.call("claim.check", v)
     assert (a.stats["cached"], b.stats["cached"], c.stats["cached"]) == (0, 0, 1)
+
+
+def test_no_output_schema_uses_oneOf():
+    """v0.8.3: Anthropic's structured output rejects 'oneOf'; every prompt's schema writes unions as anyOf."""
+    import json
+    from pydantic import TypeAdapter
+    from pydantic_ai.tools import GenerateToolJsonSchema
+    from mistabra.core.llm.prompts import PROMPTS
+    for p in PROMPTS.values():
+        s = json.dumps(TypeAdapter(p.schema).json_schema(schema_generator=GenerateToolJsonSchema))
+        assert "oneOf" not in s, p.id

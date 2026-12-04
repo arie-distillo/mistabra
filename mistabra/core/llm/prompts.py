@@ -13,14 +13,30 @@ from dataclasses import dataclass
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Discriminator, Field, Tag, field_validator, model_validator
+from pydantic import ConfigDict, BaseModel, Discriminator, Field, Tag, field_validator, model_validator
 
 
 # ---------------------------------------------------------------- output schemas
+def _any_of(schema: dict) -> None:
+    """v0.8.3: write unions as anyOf. Anthropic's structured output rejects 'oneOf' ("Schema type 'oneOf' is not
+    supported"); anyOf is accepted everywhere. The meaning is the same here: each verdict branch starts with its own
+    stance constant, so exactly one branch can match."""
+    if isinstance(schema, dict):
+        if "oneOf" in schema:
+            schema["anyOf"] = schema.pop("oneOf")
+            schema.pop("discriminator", None)
+        for v in schema.values():
+            _any_of(v)
+    elif isinstance(schema, list):
+        for v in schema:
+            _any_of(v)
+
+
 class Out(BaseModel):
     """Base of every output schema. Some models (e.g. Qwen 3.5 via OpenRouter) send nested objects and lists inside tool
     arguments as JSON-encoded strings — "signal": "{\"actor\": ...}" — or send "" for "none". Such strings are decoded,
     and empty strings in non-text fields are treated as not given, before validation."""
+    model_config = ConfigDict(json_schema_extra=lambda schema, cls: _any_of(schema))
 
     @model_validator(mode="before")
     @classmethod
