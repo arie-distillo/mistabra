@@ -481,3 +481,40 @@ def test_claim_check_drops_claims_with_unsourced_particulars(mission, op, monkey
     after = make_core(claim_check=True).assess(mission, op, TrajectoryInput(episode=ep(HOUSE)))
     assert not [g for g in after.groups if g.target.hypothesis.origin == "articulated"]
     assert {g.target.hypothesis.id for g in after.groups} == {g.target.hypothesis.id for g in before.groups if g.target.hypothesis.id}
+
+
+# ---------------------------------------------------------------- v0.9: a join counts the evidence of what it joins
+def test_a_join_counts_the_evidence_of_the_hypotheses_it_joins(mission, op):
+    from mistabra.core.types import Hypothesis
+    a = Hypothesis(id="H_a", risk_id="attack", claim="Part A", author="system", status="proposed")
+    b = Hypothesis(id="H_b", risk_id="attack", claim="Part B", author="system", status="proposed")
+    j = Hypothesis(id="H_j", risk_id="attack", claim="A leads to B", author="system", status="proposed", joins=("H_a", "H_b"))
+    o = op.model_copy(update={"hypotheses": op.hypotheses + (a, b, j), "trajectories": (
+        traj("t1", "H_a", 0.4, eid="e1"), traj("t2", "H_b", 0.3, eid="e2"),
+        traj("t3", "H_b", 0.5, eid="e1"),               # the same episode via another part: the stronger one counts, once
+        traj("t4", "H_j", 0.2, eid="e2"))})             # the join's own link for e2 wins over the inherited one
+    got = {t.id for t in o.evidence("H_j")}
+    assert got == {"t3", "t4"}
+    assert [h.id for h in o.sources("H_j")] == ["H_a", "H_b"]
+
+
+def test_a_join_of_a_refinement_inherits_the_whole_lineage(mission, op):
+    from mistabra.core.types import Hypothesis
+    a = Hypothesis(id="H_a", risk_id="attack", claim="Part A", author="system", status="superseded")
+    a2 = Hypothesis(id="H_a2", risk_id="attack", claim="Sharper A", author="system", status="proposed", refines="H_a")
+    b = Hypothesis(id="H_b", risk_id="attack", claim="Part B", author="system", status="proposed")
+    o = op.model_copy(update={"hypotheses": op.hypotheses + (a, a2, b), "trajectories": (
+        traj("t1", "H_a", 0.4, eid="e1"), traj("t2", "H_b", 0.3, eid="e2"))})
+    assert {t.id for t in o.evidence(None, joins=("H_a2", "H_b"))} == {"t1", "t2"}
+
+
+def test_restand_counts_inherited_evidence(mission):
+    from mistabra.casebook import Casebook
+    from mistabra.core import Core, Settings
+    from mistabra.core.types import Hypothesis
+    cb = Casebook(Core(Settings(force_fake=True)), mission)
+    cb.hyps += [Hypothesis(id="H_a", risk_id="attack", claim="Part A", author="system", status="proposed"),
+                Hypothesis(id="H_j", risk_id="attack", claim="A leads on", author="system", status="proposed", joins=("H_a",))]
+    cb.trs += [traj("t1", "H_a", 0.4, "confirmed", eid="e1")]
+    _, after = cb.restand("H_j")
+    assert after > 0

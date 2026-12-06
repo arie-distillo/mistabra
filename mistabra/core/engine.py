@@ -333,7 +333,7 @@ class Core:
             h = known.get(e.href.id or "")
             if h is None or e.stance != "supports" or h.id in refined or h.status == "rejected":
                 continue
-            pool = op.attached(h.id) + [t for a in op.ancestors(h.id) for t in op.attached(a.id)]   # a refinement counts what it inherited
+            pool = op.evidence(h.id)   # a refinement or a join counts what it inherited
             facts = list({t.episode_id: t for t in pool if t.stance == "supports" and t.status != "rejected" and t.episode_id != ep.id}.values())
             if len(facts) + 1 >= self.settings.sharpen_after:
                 cands.append((e, h, facts))
@@ -491,20 +491,12 @@ class Core:
 
     # ---------------------------------------------------------------- standing
     def _attached_items(self, op: OperationalContext, ti: TrajectoryInput, href: HypothesisRef, run: _Run) -> list[dict]:
-        """Trajectories that count toward a hypothesis's standing. A refinement inherits its parent's: the facts that made
-        the layer sharpen the claim support the sharper claim too (spec §5.2b)."""
+        """Trajectories that count toward a hypothesis's standing. A refinement inherits its lineage's (spec §5.2b) and a
+        join the evidence of the hypotheses it joins (§5.2c, v0.9): the facts that led to the claim support it too."""
         pw = self.settings.proposed_weight
-        own = op.attached(href.id) if href.id else []
         h = op.hypothesis(href.id) if href.id else None
-        parent = href.refines or (h.refines if h is not None else None)
-        line = ([op.hypothesis(parent)] + op.ancestors(parent)) if parent and op.hypothesis(parent) else []   # v0.7: the whole lineage
-        mine, inherited = {t.episode_id for t in own}, []
-        for a in line:
-            for t in op.attached(a.id):
-                if t.episode_id not in mine:
-                    mine.add(t.episode_id)
-                    inherited.append(t)
-        attached = (inherited + list(own))[-self.settings.max_attached:]
+        held = op.evidence(href.id, refines=href.refines or (h.refines if h else None), joins=tuple(href.joins or (h.joins if h else ())))
+        attached = held[-self.settings.max_attached:]
         attached = [t for t in attached if t.episode_id != ti.episode.id]   # re-assessing an episode replaces its own trajectory
         run.saw(*attached)
         return [{"id": t.id, "status": t.status, "stance": t.stance, "weight": weight_of(t.status, pw), "score": t.score, "fit": t.fit,

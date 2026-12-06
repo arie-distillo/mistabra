@@ -141,6 +141,32 @@ class OperationalContext(Frozen):
                 out.append(h)
         return out
 
+    def sources(self, hid: str | None, *, refines: str | None = None, joins: tuple[str, ...] = ()) -> list[Hypothesis]:
+        """The hypotheses whose evidence this one inherits (v0.9): its lineage (what it refines, transitively) and the
+        hypotheses it joins, each with their own lineage and joins. `refines`/`joins` describe a hypothesis not yet held."""
+        h = self.hypothesis(hid) if hid else None
+        todo = [x for x in ([refines or (h.refines if h else None)] + list(joins or (h.joins if h else ()))) if x]
+        out, seen = [], {hid} if hid else set()
+        while todo and len(out) < 40:
+            x = self.hypothesis(todo.pop(0))
+            if x is None or x.id in seen:
+                continue
+            seen.add(x.id)
+            out.append(x)
+            todo += [y for y in [x.refines, *x.joins] if y]
+        return out
+
+    def evidence(self, hid: str | None, *, refines: str | None = None, joins: tuple[str, ...] = ()) -> list[StoredTrajectory]:
+        """The trajectories that count toward a hypothesis's standing: its own, then what it inherits from `sources`, one
+        per episode. Its own trajectory for an episode wins; among inherited ones the highest-scoring. Own last."""
+        own = self.attached(hid) if hid else []
+        mine, best = {t.episode_id for t in own}, {}
+        for a in self.sources(hid, refines=refines, joins=joins):
+            for t in self.attached(a.id):
+                if t.episode_id not in mine and (t.episode_id not in best or t.score > best[t.episode_id].score):
+                    best[t.episode_id] = t
+        return list(best.values()) + list(own)
+
     def baselines_of(self, hid: str) -> list[Hypothesis]:
         return [h for h in self.hypotheses if h.role == "baseline" and hid in h.baseline_of and h.status != "rejected"]
 

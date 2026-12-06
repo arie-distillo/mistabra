@@ -167,7 +167,7 @@ class Casebook:
         with self._lock:
             i = self._find(hid)
             h = self.hyps[i]
-            attached = [t for t in self.trs if t.hypothesis_id == hid and t.role == "primary"][-st.max_attached:]
+            attached = self.op.evidence(hid)[-st.max_attached:]   # with what it inherits (v0.9)
             items = [{"stance": t.stance, "score": t.score, "fit": t.fit, "weight": weight_of(t.status, st.proposed_weight)} for t in attached]
             value = noisy_or(items)
             if not any(t.status == "confirmed" for t in attached):
@@ -233,7 +233,7 @@ class Casebook:
         for h in new:
             if self.lookback_budget is not None and self.lookback_budget <= 0:
                 break
-            line = {h.id} | {a.id for a in self.op.ancestors(h.id)}   # inherited facts need no re-reading (v0.7)
+            line = {h.id} | {a.id for a in self.op.sources(h.id)}   # inherited facts need no re-reading (v0.7, joins v0.9)
             mine = {t.episode_id for t in self.trs if t.hypothesis_id in line and t.role == "primary"}
             cands = [{"episode": e.model_dump(mode="json")} for e in self.episodes() if e.id not in mine][-self.window:]
             if not cands:
