@@ -7,4 +7,4 @@ Two layers, imported separately:
 - `mistabra.casebook`: the layer above it. `Casebook` keeps a case between calls (hypotheses, trajectories,
   look-back, analyst decisions, export) and drives the core episode by episode.
 """
-__version__ = "0.9.1"
+__version__ = "0.9.2"

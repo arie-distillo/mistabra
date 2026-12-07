@@ -543,13 +543,36 @@ def test_restand_counts_inherited_evidence(mission):
     assert set(got) == {"H_a", "H_j"} and got["H_j"][1] > 0
 
 
-def test_one_held_hypothesis_plus_a_new_fact_is_a_refinement_not_a_join(mission, op):
+def test_a_join_with_a_part_this_episode_writes_names_it_and_counts_as_weakest(mission, op):
     def assess(d):
         if d.get("given_hypothesis"):
             return {"given": {"stance": "supports", "fit": 0.7, "reach": 0.4, "rationale": "extends the route"}}
         return {"new": [{"claim": "A delivery driver props the door", "fit": 0.6, "reach": 0.3}]}
     over = {"episode.assess": assess,
             "hypothesis.join": {"claim": "A car scouts Elm Street after midnight and a driver props the door", "facts": [1, 2], "why": "x"}}
-    a = make_core(over).assess(mission, _two_mechanisms(op), TrajectoryInput(episode=ep(HOODED, eid="e3")))
-    ext = [g for g in a.groups if g.target.hypothesis.refines]
-    assert ext and ext[0].target.hypothesis.refines == "N_car" and not ext[0].target.hypothesis.joins
+    o = _two_mechanisms(op)
+    a = make_core(over, standing="noisy_or").assess(mission, o, TrajectoryInput(episode=ep(HOODED, eid="e3")))
+    j = [g for g in a.groups if g.target.hypothesis.joins][0]
+    assert j.target.hypothesis.joins == ("N_car", "A delivery driver props the door") and not j.target.hypothesis.refines
+    assert len(j.standing.used) == 1        # the new part has nothing yet: the join counts only its own link, not N_car's
+
+
+def test_the_casebook_stores_the_same_episode_part_by_id(mission, op):
+    from mistabra.casebook import Casebook
+    from mistabra.core import Core, Settings
+    from mistabra.core.llm.fake import FakeProvider
+    from tests.conftest import complete
+
+    def assess(d):
+        if d.get("given_hypothesis"):
+            return {"given": {"stance": "supports", "fit": 0.7, "reach": 0.4, "rationale": "extends the route"}}
+        return {"new": [{"claim": "A delivery driver props the door", "fit": 0.6, "reach": 0.3}]}
+    over = {"episode.assess": assess,
+            "hypothesis.join": {"claim": "A car scouts Elm Street after midnight and a driver props the door", "facts": [1, 2], "why": "x"}}
+    case = Casebook(Core(Settings(force_fake=True, standing="noisy_or"), provider=FakeProvider(complete(over))), mission,
+                    _two_mechanisms(op))
+    case.lookback_on = False
+    case.ingest(ep(HOODED, eid="e3"), risk="attack")
+    new = next(h for h in case.hyps if h.claim == "A delivery driver props the door")
+    j = next(h for h in case.hyps if h.joins)
+    assert j.joins == ("N_car", new.id)

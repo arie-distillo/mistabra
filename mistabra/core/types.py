@@ -152,11 +152,19 @@ class OperationalContext(Frozen):
             cur = kids[-1].id
         return cur
 
+    def part(self, ref: str) -> str | None:
+        """A joined part in its current form. Parts are ids; a part written by the same episode as the join is named by
+        its claim until it is held (v0.9.1), then found by that claim."""
+        if self.hypothesis(ref) is None:
+            n = " ".join(ref.lower().split())
+            ref = next((h.id for h in self.hypotheses if h.role == "primary" and " ".join(h.claim.lower().split()) == n), None)
+        return self.tip(ref) if ref else None
+
     def sources(self, hid: str | None, *, refines: str | None = None, joins: tuple[str, ...] = ()) -> list[Hypothesis]:
         """Every hypothesis whose evidence this one may inherit (v0.9): its lineage and the hypotheses it joins, in their
         current form, with their own lineages and joins. Which of them it counts is `evidence`'s rule."""
         h = self.hypothesis(hid) if hid else None
-        todo = [x for x in ([refines or (h.refines if h else None)] + [self.tip(j) for j in (joins or (h.joins if h else ()))]) if x]
+        todo = [x for x in ([refines or (h.refines if h else None)] + [self.part(j) for j in (joins or (h.joins if h else ()))]) if x]
         out, seen = [], {hid} if hid else set()
         while todo and len(out) < 40:
             x = self.hypothesis(todo.pop(0))
@@ -164,7 +172,7 @@ class OperationalContext(Frozen):
                 continue
             seen.add(x.id)
             out.append(x)
-            todo += [y for y in [x.refines, *[self.tip(j) for j in x.joins]] if y]
+            todo += [y for y in [x.refines, *[self.part(j) for j in x.joins]] if y]
         return out
 
     def dependents(self, hid: str) -> list[Hypothesis]:
@@ -185,13 +193,14 @@ class OperationalContext(Frozen):
         seen = _seen | ({hid} if hid else set())
         own = self.attached(hid) if hid else []
         parent = refines or (h.refines if h else None)
-        parts = [self.tip(j) for j in (joins or (h.joins if h else ()))]
-        parts = [p for p in dict.fromkeys(parts) if p and p not in seen and self.hypothesis(p) is not None]
+        parts = [self.part(j) for j in (joins or (h.joins if h else ()))]
         inherit = []
         if parent and parent not in seen and self.hypothesis(parent) is not None:
             inherit.append(parent)
-        if parts:
-            inherit.append(min(parts, key=lambda p: self.hypothesis(p).standing or 0.0))
+        if parts and all(p is not None for p in parts):   # a part not held yet (written by this episode) has nothing: the weakest
+            parts = [p for p in dict.fromkeys(parts) if p not in seen]
+            if parts:
+                inherit.append(min(parts, key=lambda p: self.hypothesis(p).standing or 0.0))
         mine, best = {t.episode_id for t in own}, {}
         for src in inherit:
             for t in self.evidence(src, _seen=seen):

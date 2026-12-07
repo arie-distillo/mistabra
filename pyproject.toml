@@ -1,6 +1,6 @@
 [project]
 name = "mistabra"
-version = "0.9.1"
+version = "0.9.2"
 description = "Mistabra — an analyst's co-pilot that turns intuition into reasoning"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

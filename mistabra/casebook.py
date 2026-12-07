@@ -163,8 +163,14 @@ class Casebook:
         changed their weights): confirmed weighs 1, rejected 0, proposed `proposed_weight`; capped at `unconfirmed_cap`
         while nothing attached is confirmed. Deterministic noisy-OR, whatever `Settings.standing` is (the judged
         strategy needs an episode to judge). Returns (before, after) and keeps `after` as the hypothesis's standing."""
-        st = self.core.settings
         with self._lock:
+            out = self._restand(hid)
+            self._save()
+        return out
+
+    def _restand(self, hid: str) -> tuple[float | None, float]:
+        st = self.core.settings
+        if True:
             i = self._find(hid)
             h = self.hyps[i]
             attached = self.op.evidence(hid)[-st.max_attached:]   # with what it inherits (v0.9)
@@ -174,15 +180,16 @@ class Casebook:
                 value = min(value, st.unconfirmed_cap)
             before = h.standing
             self.hyps[i] = h.model_copy(update={"standing": value})
-            self._save()
         return before, value
 
     def restand_affected(self, hid: str) -> dict[str, tuple[float | None, float]]:
         """`restand` this hypothesis and every held one that inherits from it (refinements, joins; v0.9.1): a decision on
         one link changes all of their standings. {id: (before, after)}, this one first."""
-        out = {hid: self.restand(hid)}
-        for d in self.op.dependents(hid):
-            out[d.id] = self.restand(d.id)
+        with self._lock:
+            out = {hid: self._restand(hid)}
+            for d in self.op.dependents(hid):
+                out[d.id] = self._restand(d.id)
+            self._save()
         return out
 
     def set_mission(self, mission: MissionContext) -> None:
@@ -278,12 +285,14 @@ class Casebook:
     def _keep(self, a: Assessment, episode: Episode, lookback_for: str | None = None) -> tuple[list[str], list[str]]:
         aid = self._next("A")
         occ = episode.occurred if isinstance(episode.occurred, str) else None
-        hids, tids = [], []
-        for g in a.groups:
+        n = len(a.groups)
+        hids, tids = [""] * n, [""] * n   # in the order of a.groups (callers pair them by position)
+        for k in sorted(range(n), key=lambda k: bool(a.groups[k].target.hypothesis.joins)):   # joins last: they may name a part written here
+            g = a.groups[k]
             t = g.target
             risk_id = t.risk.risk_id
             hid = self._hyp_id(t.hypothesis, risk_id, "primary", lam=t.lambda_hypothesis)
-            hids.append(hid)
+            hids[k] = hid
             i = self._find(hid)
             self.hyps[i] = self.hyps[i].model_copy(update={"standing": g.standing.value})   # anchors the next judgment (§5.2b)
             self.trs = [x for x in self.trs if not (x.episode_id == t.episode_id and x.hypothesis_id == hid)]
@@ -292,7 +301,7 @@ class Casebook:
                                              role="primary", signal=t.signal.content, score=t.score, fit=t.fit, reach=t.reach,
                                              rationale=t.rationale or "", stance=t.stance, status="proposed",
                                              lambda_signal=t.lambda_signal))
-            tids.append(tid)
+            tids[k] = tid
             self.traj_assessment[tid] = aid
             for b in g.baselines:
                 bid = self._hyp_id(b.hypothesis, risk_id, "baseline", baseline_of=hid)
@@ -300,8 +309,16 @@ class Casebook:
                 self.trs.append(StoredTrajectory(id=btid, episode_id=t.episode_id, occurred=occ, hypothesis_id=bid, risk_id=risk_id,
                                                  role="baseline", signal=b.signal.content, score=b.score, fit=b.fit, reach=0.0,
                                                  rationale=b.rationale or "", ordinary_outcome=b.ordinary_outcome, status="proposed"))
+        moved = {}   # v0.9.1: held hypotheses inheriting from what this assessment touched (joins, refinements) move with it
+        op = self.op
+        joined_here = [h for h in dict.fromkeys(hids) if (op.hypothesis(h) and op.hypothesis(h).joins)]   # their parts are named now
+        for d in [*joined_here, *{d.id: d for hid in dict.fromkeys(hids) for d in op.dependents(hid) if d.id not in hids}]:
+            before, after = self._restand(d)
+            if before is None or round(after, 3) != round(before, 3):
+                moved[d] = round(after, 3)
         self.assessments.append({"id": aid, "at": _now(), "episode": episode.model_dump(mode="json"), "lookback_for": lookback_for,
-                                 "assessment": a.model_dump(mode="json", by_alias=True), "trajectories": tids, "hypotheses": hids})
+                                 "assessment": a.model_dump(mode="json", by_alias=True), "trajectories": tids, "hypotheses": hids,
+                                 "dependents": moved})
         return hids, tids
 
     def _hyp_id(self, ref: HypothesisRef, risk_id: str, role: str, baseline_of: str | None = None, lam: bool = False) -> str:
@@ -318,6 +335,9 @@ class Casebook:
         given = ref.origin == "given"
         if role == "primary" and ref.refines:   # v0.9.1: one live refinement per hypothesis; a sharper one refines the current form
             ref = ref.model_copy(update={"refines": self.op.tip(ref.refines)})
+        if role == "primary" and ref.joins:     # v0.9.1: a part written by the same episode is named by its claim: store its id
+            op = self.op
+            ref = ref.model_copy(update={"joins": tuple(dict.fromkeys(x for x in (op.part(j) for j in ref.joins) if x))})
         hid = self._next("B" if role == "baseline" else ("H" if given else "N"))
         self.hyps.append(Hypothesis(id=hid, risk_id=risk_id, claim=ref.claim, entities=ref.entities, author="analyst" if given else "system",
                                     role=role, is_lambda=lam and role == "primary",

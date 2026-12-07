@@ -426,9 +426,6 @@ class Core:
         roots = {(op.ancestors(j) or [known.get(j) or op.hypothesis(j)])[-1].id for j in joined}   # v0.7: one lineage is not a join
         if len(roots | ({None} if not e0.href.id else set())) < 2:
             return []
-        extends = None
-        if len(roots) == 1:   # v0.9.1: one held hypothesis plus this new fact extends that hypothesis: a refinement, not a join
-            extends = op.tip(max(joined, key=lambda j: len(op.ancestors(j))))
         evidence = [f"(supports) {facts[i]['fact']}" for i in idx if i < len(facts)]
         v = self.gw.call("episode.assess", {**assess_in, "given_hypothesis": {"claim": claim, "evidence": evidence, "baselines": []},
                                             "held_hypotheses": [], "max_new": 0}, recorder=run.rec).given
@@ -436,7 +433,7 @@ class Core:
             return []
         seen.add(_norm(claim))
         return [_Entry(HypothesisRef(origin="articulated", claim=claim, entities=tuple(v.entities) if getattr(v, "entities", None) else (),
-                                     joins=() if extends else tuple(joined), refines=extends), "supports", v)]
+                                     joins=tuple(joined) + (() if e0.href.id else (e0.href.claim,))), "supports", v)]
 
     # ---------------------------------------------------------------- one target
     @staticmethod
@@ -498,7 +495,9 @@ class Core:
         join the evidence of the hypotheses it joins (§5.2c, v0.9): the facts that led to the claim support it too."""
         pw = self.settings.proposed_weight
         h = op.hypothesis(href.id) if href.id else None
-        held = op.evidence(href.id, refines=href.refines or (h.refines if h else None), joins=tuple(href.joins or (h.joins if h else ())))
+        if h is None and href.claim:   # a claim the case already holds word for word is that hypothesis (the casebook maps it so)
+            h = next((x for x in op.hypotheses if x.role == "primary" and _norm(x.claim) == _norm(href.claim)), None)
+        held = op.evidence(h.id) if h is not None else op.evidence(None, refines=href.refines, joins=tuple(href.joins))   # a held one: as stored
         attached = held[-self.settings.max_attached:]
         attached = [t for t in attached if t.episode_id != ti.episode.id]   # re-assessing an episode replaces its own trajectory
         run.saw(*attached)

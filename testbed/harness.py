@@ -81,6 +81,8 @@ class StepRec:
     seconds: float
     error: str | None = None          # the layer failed on this episode; the scenario goes on without it
     lookback: list[dict] = field(default_factory=list)   # earlier episodes re-submitted against hypotheses this step created
+    dependents: list = field(default_factory=list)       # per assessment of this step (the step's, then each re-read's), in order:
+                                                         # joins/refinements whose standing moved with it (v0.9.1)
 
 
 @dataclass
@@ -120,6 +122,7 @@ def run_scenario(core: Core, sc: Scenario, log=print, lookback: bool = True, win
         runs = [step.model_copy(update={"hypothesis": hid}) for hid in initial] if sc.per_hypothesis else [step]
         for st in runs:
             ts = time.perf_counter()
+            n_before = len(case.assessments)
             try:
                 got = case.ingest(st.episode, signal=st.signal, hypothesis=st.hypothesis, risk=st.risk, reason=st.reason, scope=st.scope)
             except LLMOutputError as e:   # one unusable model answer costs this episode, not the whole scenario
@@ -132,12 +135,15 @@ def run_scenario(core: Core, sc: Scenario, log=print, lookback: bool = True, win
             created.setdefault(st.label, []).extend(got.hypothesis_ids)
             groups = [_rec(g, hid) for g, hid in zip(a.groups, got.hypothesis_ids)]
             looked = [{"episode": label_of.get(lb.episode_id, lb.episode_id), **_rec(lb.group, lb.hypothesis_id).__dict__} for lb in got.lookback]
-            for g in groups + [GroupRec(**{k: v for k, v in x.items() if k != "episode"}) for x in looked]:
-                last_standing[g.hypothesis_id] = g.standing
+            moved = [rec.get("dependents") or {} for rec in case.assessments[n_before:]]
+            for rec in case.assessments[n_before:]:   # in the order things happened: each assessment, then what moved with it
+                for hid, g in zip(rec["hypotheses"], (rec["assessment"].get("groups") or [])):
+                    last_standing[hid] = (g.get("standing") or {}).get("value")
+                last_standing.update(rec.get("dependents") or {})
             res.steps.append(StepRec(label=st.label, episode_id=st.episode.id, pattern=a.pattern,
                                      given_hypothesis=st.hypothesis if isinstance(st.hypothesis, str) else (st.hypothesis.claim if st.hypothesis else None),
                                      groups=groups, expect=st.expect, calls=len(got.calls), cached=sum(c.cached for c in got.calls),
-                                     seconds=round(time.perf_counter() - ts, 2), lookback=looked))
+                                     seconds=round(time.perf_counter() - ts, 2), lookback=looked, dependents=moved))
             _after(case, st, got, created)
         if i % 5 == 0 or i == len(sc.steps):
             log(f"  [{sc.id}] step {i}/{len(sc.steps)} ({100 * i // len(sc.steps)}%)  [{time.time() - t0:.1f}s]")

@@ -253,13 +253,16 @@ def test_standing_is_a_chain_of_updates_across_steps():
         res = run_scenario(core, sc, log=lambda *_: None)
         last = {}
         for st in res.steps:
+            deps = list(st.dependents) or [{}]
             for g in st.groups:
                 if g.hypothesis_id in last and g.without > 0:
                     assert g.without == last[g.hypothesis_id]
                     checked += 1
                 last[g.hypothesis_id] = g.standing
-            for lb in st.lookback:
+            last.update(deps[0])                 # a join moves with its parts (v0.9.1)
+            for k, lb in enumerate(st.lookback, 1):
                 last[lb["hypothesis_id"]] = lb["standing"]
+                last.update(deps[k] if k < len(deps) else {})
         assert all(res.hypotheses[h]["standing"] == v for h, v in last.items())
     assert checked
 
