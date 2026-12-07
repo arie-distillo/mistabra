@@ -228,3 +228,13 @@ def test_a_refinement_supersedes_the_layers_own_hypothesis_not_the_analysts(miss
         case._hyp_id(HypothesisRef(origin="articulated", claim="A named group maps Elm Street homes", refines=hid), "attack", "primary")
     assert case.hypothesis(hid).status == "open"
     assert [a.id for a in case.op.ancestors(n2)] == [n1]
+
+
+def test_a_second_refinement_refines_the_current_form_and_supersedes_it(mission):
+    from mistabra.core.types import HypothesisRef
+    case = Casebook(Core(Settings(force_fake=True)), mission)
+    p = case._hyp_id(HypothesisRef(origin="articulated", claim="Parent claim"), "attack", "primary")
+    r1 = case._hyp_id(HypothesisRef(origin="articulated", claim="Sharper one", refines=p), "attack", "primary")
+    r2 = case._hyp_id(HypothesisRef(origin="articulated", claim="Sharper two", refines=p), "attack", "primary")
+    assert case.hypothesis(r2).refines == r1
+    assert [h.id for h in case.hypotheses() if h.status not in ("superseded", "rejected")] == [r2]

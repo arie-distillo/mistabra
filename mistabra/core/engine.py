@@ -426,6 +426,9 @@ class Core:
         roots = {(op.ancestors(j) or [known.get(j) or op.hypothesis(j)])[-1].id for j in joined}   # v0.7: one lineage is not a join
         if len(roots | ({None} if not e0.href.id else set())) < 2:
             return []
+        extends = None
+        if len(roots) == 1:   # v0.9.1: one held hypothesis plus this new fact extends that hypothesis: a refinement, not a join
+            extends = op.tip(max(joined, key=lambda j: len(op.ancestors(j))))
         evidence = [f"(supports) {facts[i]['fact']}" for i in idx if i < len(facts)]
         v = self.gw.call("episode.assess", {**assess_in, "given_hypothesis": {"claim": claim, "evidence": evidence, "baselines": []},
                                             "held_hypotheses": [], "max_new": 0}, recorder=run.rec).given
@@ -433,7 +436,7 @@ class Core:
             return []
         seen.add(_norm(claim))
         return [_Entry(HypothesisRef(origin="articulated", claim=claim, entities=tuple(v.entities) if getattr(v, "entities", None) else (),
-                                     joins=tuple(joined)), "supports", v)]
+                                     joins=() if extends else tuple(joined), refines=extends), "supports", v)]
 
     # ---------------------------------------------------------------- one target
     @staticmethod

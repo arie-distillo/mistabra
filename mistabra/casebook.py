@@ -177,6 +177,14 @@ class Casebook:
             self._save()
         return before, value
 
+    def restand_affected(self, hid: str) -> dict[str, tuple[float | None, float]]:
+        """`restand` this hypothesis and every held one that inherits from it (refinements, joins; v0.9.1): a decision on
+        one link changes all of their standings. {id: (before, after)}, this one first."""
+        out = {hid: self.restand(hid)}
+        for d in self.op.dependents(hid):
+            out[d.id] = self.restand(d.id)
+        return out
+
     def set_mission(self, mission: MissionContext) -> None:
         """Replace the mission (documents and risks) of an open case. The version must change: assessments record the
         version they were made under, so two different missions must never share one."""
@@ -233,8 +241,7 @@ class Casebook:
         for h in new:
             if self.lookback_budget is not None and self.lookback_budget <= 0:
                 break
-            line = {h.id} | {a.id for a in self.op.sources(h.id)}   # inherited facts need no re-reading (v0.7, joins v0.9)
-            mine = {t.episode_id for t in self.trs if t.hypothesis_id in line and t.role == "primary"}
+            mine = {t.episode_id for t in self.op.evidence(h.id)}   # what it already counts needs no re-reading (v0.7, v0.9.1)
             cands = [{"episode": e.model_dump(mode="json")} for e in self.episodes() if e.id not in mine][-self.window:]
             if not cands:
                 continue
@@ -309,6 +316,8 @@ class Casebook:
         if same:
             return self._live(same).id
         given = ref.origin == "given"
+        if role == "primary" and ref.refines:   # v0.9.1: one live refinement per hypothesis; a sharper one refines the current form
+            ref = ref.model_copy(update={"refines": self.op.tip(ref.refines)})
         hid = self._next("B" if role == "baseline" else ("H" if given else "N"))
         self.hyps.append(Hypothesis(id=hid, risk_id=risk_id, claim=ref.claim, entities=ref.entities, author="analyst" if given else "system",
                                     role=role, is_lambda=lam and role == "primary",

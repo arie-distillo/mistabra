@@ -483,29 +483,52 @@ def test_claim_check_drops_claims_with_unsourced_particulars(mission, op, monkey
     assert {g.target.hypothesis.id for g in after.groups} == {g.target.hypothesis.id for g in before.groups if g.target.hypothesis.id}
 
 
-# ---------------------------------------------------------------- v0.9: a join counts the evidence of what it joins
-def test_a_join_counts_the_evidence_of_the_hypotheses_it_joins(mission, op):
+# ---------------------------------------------------------------- v0.9.1: a join counts its weakest part's evidence
+def _parts(op, *extra, trs=()):
+    return op.model_copy(update={"hypotheses": op.hypotheses + tuple(extra), "trajectories": tuple(trs)})
+
+
+def test_a_join_counts_only_its_weakest_parts_evidence_and_its_own(mission, op):
     from mistabra.core.types import Hypothesis
-    a = Hypothesis(id="H_a", risk_id="attack", claim="Part A", author="system", status="proposed")
-    b = Hypothesis(id="H_b", risk_id="attack", claim="Part B", author="system", status="proposed")
+    a = Hypothesis(id="H_a", risk_id="attack", claim="Part A", author="system", status="proposed", standing=0.6)
+    b = Hypothesis(id="H_b", risk_id="attack", claim="Part B", author="system", status="proposed", standing=0.3)
     j = Hypothesis(id="H_j", risk_id="attack", claim="A leads to B", author="system", status="proposed", joins=("H_a", "H_b"))
-    o = op.model_copy(update={"hypotheses": op.hypotheses + (a, b, j), "trajectories": (
-        traj("t1", "H_a", 0.4, eid="e1"), traj("t2", "H_b", 0.3, eid="e2"),
-        traj("t3", "H_b", 0.5, eid="e1"),               # the same episode via another part: the stronger one counts, once
-        traj("t4", "H_j", 0.2, eid="e2"))})             # the join's own link for e2 wins over the inherited one
-    got = {t.id for t in o.evidence("H_j")}
-    assert got == {"t3", "t4"}
-    assert [h.id for h in o.sources("H_j")] == ["H_a", "H_b"]
+    o = _parts(op, a, b, j, trs=(traj("t1", "H_a", 0.6, eid="e1"), traj("t2", "H_b", 0.3, eid="e2"),
+                                 traj("t3", "H_b", 0.2, eid="e3"), traj("t4", "H_j", 0.4, eid="e3")))
+    assert {t.id for t in o.evidence("H_j")} == {"t2", "t4"}      # B is weaker: its e2 counts, the join's own e3 wins over B's
+    assert noisy_or([{"stance": t.stance, "score": t.score, "fit": t.fit, "weight": 1} for t in o.evidence("H_j")]) < 0.6 + 0.4
 
 
-def test_a_join_of_a_refinement_inherits_the_whole_lineage(mission, op):
+def test_a_join_of_joins_is_not_above_its_weakest_link(mission, op):
     from mistabra.core.types import Hypothesis
-    a = Hypothesis(id="H_a", risk_id="attack", claim="Part A", author="system", status="superseded")
-    a2 = Hypothesis(id="H_a2", risk_id="attack", claim="Sharper A", author="system", status="proposed", refines="H_a")
-    b = Hypothesis(id="H_b", risk_id="attack", claim="Part B", author="system", status="proposed")
-    o = op.model_copy(update={"hypotheses": op.hypotheses + (a, a2, b), "trajectories": (
-        traj("t1", "H_a", 0.4, eid="e1"), traj("t2", "H_b", 0.3, eid="e2"))})
-    assert {t.id for t in o.evidence(None, joins=("H_a2", "H_b"))} == {"t1", "t2"}
+    a = Hypothesis(id="H_a", risk_id="attack", claim="A", author="system", status="proposed", standing=0.5)
+    b = Hypothesis(id="H_b", risk_id="attack", claim="B", author="system", status="proposed", standing=0.1)
+    j1 = Hypothesis(id="H_j1", risk_id="attack", claim="A then B", author="system", status="proposed", joins=("H_a", "H_b"), standing=0.1)
+    c = Hypothesis(id="H_c", risk_id="attack", claim="C", author="system", status="proposed", standing=0.5)
+    j2 = Hypothesis(id="H_j2", risk_id="attack", claim="A then B then C", author="system", status="proposed", joins=("H_j1", "H_c"))
+    o = _parts(op, a, b, j1, c, j2, trs=(traj("ta", "H_a", 0.5, eid="e1"), traj("tb", "H_b", 0.1, eid="e2"),
+                                         traj("tc", "H_c", 0.5, eid="e3")))
+    assert {t.id for t in o.evidence("H_j2")} == {"tb"}
+
+
+def test_a_joined_part_counts_in_its_current_form(mission, op):
+    from mistabra.core.types import Hypothesis
+    a = Hypothesis(id="H_a", risk_id="attack", claim="Part A", author="system", status="superseded", standing=0.1)
+    a2 = Hypothesis(id="H_a2", risk_id="attack", claim="Sharper A", author="system", status="proposed", refines="H_a", standing=0.2)
+    b = Hypothesis(id="H_b", risk_id="attack", claim="Part B", author="system", status="proposed", standing=0.5)
+    o = _parts(op, a, a2, b, trs=(traj("t1", "H_a", 0.4, eid="e1"), traj("t2", "H_a2", 0.3, eid="e2"), traj("t3", "H_b", 0.5, eid="e3")))
+    assert o.tip("H_a") == "H_a2"
+    assert {t.id for t in o.evidence(None, joins=("H_a", "H_b"))} == {"t1", "t2"}   # A in its current form (A2) is the weaker
+
+
+def test_dependents_are_the_refinements_and_joins_that_inherit(mission, op):
+    from mistabra.core.types import Hypothesis
+    a = Hypothesis(id="H_a", risk_id="attack", claim="A", author="system", status="superseded")
+    a2 = Hypothesis(id="H_a2", risk_id="attack", claim="A2", author="system", status="proposed", refines="H_a")
+    b = Hypothesis(id="H_b", risk_id="attack", claim="B", author="system", status="proposed")
+    j = Hypothesis(id="H_j", risk_id="attack", claim="A2 and B", author="system", status="proposed", joins=("H_a2", "H_b"))
+    o = _parts(op, a, a2, b, j)
+    assert {h.id for h in o.dependents("H_a")} == {"H_a2", "H_j"} and {h.id for h in o.dependents("H_b")} == {"H_j"}
 
 
 def test_restand_counts_inherited_evidence(mission):
@@ -516,5 +539,17 @@ def test_restand_counts_inherited_evidence(mission):
     cb.hyps += [Hypothesis(id="H_a", risk_id="attack", claim="Part A", author="system", status="proposed"),
                 Hypothesis(id="H_j", risk_id="attack", claim="A leads on", author="system", status="proposed", joins=("H_a",))]
     cb.trs += [traj("t1", "H_a", 0.4, "confirmed", eid="e1")]
-    _, after = cb.restand("H_j")
-    assert after > 0
+    got = cb.restand_affected("H_a")
+    assert set(got) == {"H_a", "H_j"} and got["H_j"][1] > 0
+
+
+def test_one_held_hypothesis_plus_a_new_fact_is_a_refinement_not_a_join(mission, op):
+    def assess(d):
+        if d.get("given_hypothesis"):
+            return {"given": {"stance": "supports", "fit": 0.7, "reach": 0.4, "rationale": "extends the route"}}
+        return {"new": [{"claim": "A delivery driver props the door", "fit": 0.6, "reach": 0.3}]}
+    over = {"episode.assess": assess,
+            "hypothesis.join": {"claim": "A car scouts Elm Street after midnight and a driver props the door", "facts": [1, 2], "why": "x"}}
+    a = make_core(over).assess(mission, _two_mechanisms(op), TrajectoryInput(episode=ep(HOODED, eid="e3")))
+    ext = [g for g in a.groups if g.target.hypothesis.refines]
+    assert ext and ext[0].target.hypothesis.refines == "N_car" and not ext[0].target.hypothesis.joins

@@ -141,11 +141,22 @@ class OperationalContext(Frozen):
                 out.append(h)
         return out
 
+    def tip(self, hid: str | None) -> str | None:
+        """A hypothesis's current form: its latest refinement still held, followed down the lineage (itself if none)."""
+        cur, seen = hid, set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            kids = [x for x in self.hypotheses if x.refines == cur and x.role == "primary" and x.status != "rejected"]
+            if not kids:
+                return cur
+            cur = kids[-1].id
+        return cur
+
     def sources(self, hid: str | None, *, refines: str | None = None, joins: tuple[str, ...] = ()) -> list[Hypothesis]:
-        """The hypotheses whose evidence this one inherits (v0.9): its lineage (what it refines, transitively) and the
-        hypotheses it joins, each with their own lineage and joins. `refines`/`joins` describe a hypothesis not yet held."""
+        """Every hypothesis whose evidence this one may inherit (v0.9): its lineage and the hypotheses it joins, in their
+        current form, with their own lineages and joins. Which of them it counts is `evidence`'s rule."""
         h = self.hypothesis(hid) if hid else None
-        todo = [x for x in ([refines or (h.refines if h else None)] + list(joins or (h.joins if h else ()))) if x]
+        todo = [x for x in ([refines or (h.refines if h else None)] + [self.tip(j) for j in (joins or (h.joins if h else ()))]) if x]
         out, seen = [], {hid} if hid else set()
         while todo and len(out) < 40:
             x = self.hypothesis(todo.pop(0))
@@ -153,16 +164,37 @@ class OperationalContext(Frozen):
                 continue
             seen.add(x.id)
             out.append(x)
-            todo += [y for y in [x.refines, *x.joins] if y]
+            todo += [y for y in [x.refines, *[self.tip(j) for j in x.joins]] if y]
         return out
 
-    def evidence(self, hid: str | None, *, refines: str | None = None, joins: tuple[str, ...] = ()) -> list[StoredTrajectory]:
-        """The trajectories that count toward a hypothesis's standing: its own, then what it inherits from `sources`, one
-        per episode. Its own trajectory for an episode wins; among inherited ones the highest-scoring. Own last."""
+    def dependents(self, hid: str) -> list[Hypothesis]:
+        """Held hypotheses that inherit from this one (refinements, joins, and theirs): an analyst decision on its
+        evidence changes their standing too."""
+        return [h for h in self.hypotheses if h.role == "primary" and h.id != hid and h.status not in ("rejected", "superseded")
+                and any(s.id == hid for s in self.sources(h.id))]
+
+    def evidence(self, hid: str | None, *, refines: str | None = None, joins: tuple[str, ...] = (),
+                 _seen: frozenset = frozenset()) -> list[StoredTrajectory]:
+        """The trajectories that count toward a hypothesis's standing, one per episode, its own last.
+        - A refinement counts its parent's evidence (and so its whole lineage's, §5.2b).
+        - A join counts the evidence of its WEAKEST part only (v0.9.1), besides its own links: a chain is no more credible
+          than its least supported link, unless facts read against the chain itself support it. Counting every part's
+          evidence (0.9.0) put each join above all its parts, and joins of joins above everything.
+        Its own trajectory for an episode wins; among inherited ones the highest-scoring."""
+        h = self.hypothesis(hid) if hid else None
+        seen = _seen | ({hid} if hid else set())
         own = self.attached(hid) if hid else []
+        parent = refines or (h.refines if h else None)
+        parts = [self.tip(j) for j in (joins or (h.joins if h else ()))]
+        parts = [p for p in dict.fromkeys(parts) if p and p not in seen and self.hypothesis(p) is not None]
+        inherit = []
+        if parent and parent not in seen and self.hypothesis(parent) is not None:
+            inherit.append(parent)
+        if parts:
+            inherit.append(min(parts, key=lambda p: self.hypothesis(p).standing or 0.0))
         mine, best = {t.episode_id for t in own}, {}
-        for a in self.sources(hid, refines=refines, joins=joins):
-            for t in self.attached(a.id):
+        for src in inherit:
+            for t in self.evidence(src, _seen=seen):
                 if t.episode_id not in mine and (t.episode_id not in best or t.score > best[t.episode_id].score):
                     best[t.episode_id] = t
         return list(best.values()) + list(own)
