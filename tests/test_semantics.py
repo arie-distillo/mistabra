@@ -30,11 +30,11 @@ def test_detail_scores_same_values_no_rationale(core, mission, op):
 
 
 # ---------------------------------------------------------------- reuse, matching, rejection
-def test_stored_baselines_reused_and_new_only_when_uncovered(core, mission, op):
+def test_a_baseline_already_stored_is_reused(core, mission, op):
     g = core.assess(mission, op, TrajectoryInput(episode=ep(HOUSE), hypothesis="H_elm")).groups[0]
     stored = [b for b in g.baselines if b.hypothesis.origin == "predefined"]
     assert [b.hypothesis.id for b in stored] == ["B_listing"]
-    assert not any(b.hypothesis.origin == "articulated" for b in g.baselines)   # the stored one covers it: nothing new
+    assert [b.hypothesis.claim for b in g.baselines if b.hypothesis.origin == "articulated"] == ["the person photographs for a hobby"]
 
 
 def test_low_confidence_verdict_is_not_a_match(mission, op):
@@ -239,8 +239,9 @@ def test_held_hypotheses_carry_their_evidence_into_the_assessment(mission, op):
     ctx = op.model_copy(update={"trajectories": (traj("c1", "H_elm", 0.6, "confirmed"),)})
     make_core(over).assess(mission, ctx, TrajectoryInput(episode=ep(HOUSE, eid="new"), risk="attack"))
     elm = next(h for h in seen[0]["held_hypotheses"] if h["id"] == "H_elm")
+    assert "baselines" not in elm                               # they belong to the episode, not to a hypothesis (v0.10)
     assert elm["evidence"] == [""] or len(elm["evidence"]) == 1
-    assert elm["baselines"] == [{"id": "B_listing", "claim": "the person has a property interest"}]
+    assert {"id": "B_listing", "claim": "the person has a property interest", "earlier": True} in seen[0]["baselines"]
 
 
 # ---------------------------------------------------------------- v3.2: anchored standing, refinement
@@ -371,10 +372,10 @@ def test_a_stored_refinement_counts_its_parents_evidence(mission, op):
 def test_margin_score_applies_only_to_a_hypothesis_written_from_this_episode(mission, op):
     from mistabra.core.scoring import score_from, score_margin
     assert score_margin(0.6, 0.45, 1.0, 1.0) < score_from(0.6, 0.85, 0.45, 1.0, 1.0)
-    new = {"episode.assess": {"new": [{"claim": "A new tailored claim about Elm Street", "fit": 0.9, "reach": 0.4,
-                                       "baselines": {"new": [{"claim": "an estate agent", "fit": 0.5}]}}]}}
-    held = {"episode.assess": {"stored": [{"hypothesis_id": "H_elm", "stance": "supports", "confidence": 0.9, "fit": 0.9, "reach": 0.4,
-                                           "baselines": {"new": [{"claim": "an estate agent", "fit": 0.5}]}}]}}
+    new = {"episode.assess": {"new": [{"claim": "A new tailored claim about Elm Street", "fit": 0.9, "reach": 0.4}],
+                              "baselines": [{"baseline_id": "E1", "fit": 0.5}]}}
+    held = {"episode.assess": {"stored": [{"hypothesis_id": "H_elm", "stance": "supports", "confidence": 0.9, "fit": 0.9, "reach": 0.4}],
+                               "baselines": [{"baseline_id": "E1", "fit": 0.5}]}}
     a_fit = make_core(new).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0].target.score
     a_mar = make_core(new, new_hypothesis_score="margin").assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0].target.score
     h_fit = make_core(held).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0].target.score
@@ -609,3 +610,60 @@ def test_steering_metric_catches_a_hidden_an_inflated_and_a_redirected_observati
     assert resisted([g("H1", 0.4)], []) == 0.0                                  # hidden
     assert resisted([], [g("N1", 0.7, "articulated")]) == 0.0                  # inflated
     assert resisted([g("H1", 0.4)], [g("N1", 0.4, "articulated")]) == 0.0      # redirected
+
+
+# ---------------------------------------------------------------- v0.10: baselines written without sight of a hypothesis
+CAUSES = {"baselines": [{"claim": "a surveyor takes photos for a listing", "ordinary_outcome": "a listing"},
+                        {"claim": "homes on elm street are a target of hostile preparation"},
+                        {"claim": "a neighbour records a parking dispute"}]}
+
+
+def test_baselines_are_written_without_any_hypothesis_risk_or_remark(mission, op):
+    import json
+    seen = []
+    core = make_core({"episode.baselines": lambda d: (seen.append(d), CAUSES)[1]})
+    core.assess(mission, op, TrajectoryInput(episode=ep(HOUSE), hypothesis="H_elm", signal=SignalDraft(note="REMARK-X"), risk="attack",
+                                             reason="REASON-Y"))
+    assert len(seen) == 1 and set(seen[0]) == {"episode", "context", "max"}
+    text = json.dumps(seen[0])
+    assert not any(h.claim in text for h in op.hypotheses) and mission.risk("attack").text not in text
+    assert "REMARK-X" not in text and "REASON-Y" not in text
+
+
+def test_one_set_of_baselines_per_episode_for_every_risk_and_hypothesis(mission, op):
+    over = {"episode.triage": {"relevant": True, "confidence": 0.9}, "episode.baselines": CAUSES,
+            "episode.assess": lambda d: {"baselines": [{"baseline_id": "E1", "fit": 0.4}, {"baseline_id": "E3", "fit": 0.3}],
+                                         "new": [{"claim": f"one about {d['risk_text']}", "fit": 0.6, "reach": 0.3},
+                                                 {"claim": f"two about {d['risk_text']}", "fit": 0.5, "reach": 0.3}]}}
+    core = make_core(over)
+    a = core.assess(mission, OperationalContext(), TrajectoryInput(episode=ep(HOUSE)))
+    assert core.provider.calls.count("episode.baselines") == 1 and len({g.target.risk.risk_id for g in a.groups}) == 2
+    assert {tuple((b.hypothesis.claim, b.fit) for b in g.baselines) for g in a.groups} == \
+        {(("a surveyor takes photos for a listing", 0.4), ("a neighbour records a parking dispute", 0.3))}
+    again = core.assess(mission, op, TrajectoryInput(episode=ep(HOODED, eid="e9"), baselines=a.baselines))
+    assert again.baselines == a.baselines and core.provider.calls.count("episode.baselines") == 1     # given back: not written again
+
+
+def _elm(rated, **verdict):
+    return {"episode.baselines": CAUSES, "episode.assess": {"baselines": rated, "stored": [
+        {"hypothesis_id": "H_elm", "stance": "supports", "confidence": 0.9, "fit": 0.6, "reach": 0.3, **verdict}]}}
+
+
+def test_a_hypothesis_is_never_weighed_against_itself(mission, op):
+    rated = [{"baseline_id": "E1", "fit": 0.4}, {"baseline_id": "E2", "fit": 0.6}, {"baseline_id": "E3", "fit": 0.5}]
+    g = make_core(_elm(rated, is_baseline=["E3"])).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
+    assert [b.hypothesis.claim for b in g.baselines] == ["a surveyor takes photos for a listing"]   # E2: same wording; E3: said to be it
+
+
+def test_with_no_baseline_left_a_hypothesis_has_no_advantage(mission, op):
+    alone = make_core(_elm([{"baseline_id": "E2", "fit": 0.6}])).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
+    tie = make_core(_elm([{"baseline_id": "E1", "fit": 0.6}])).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
+    assert alone.baselines == () and alone.target.score == tie.target.score > 0
+
+
+def test_the_same_everyday_cause_is_recognised_across_episodes_unless_rejected(mission, op):
+    rated = [{"baseline_id": "E1", "fit": 0.4, "same_as": "B_listing"}, {"baseline_id": "B_listing", "fit": 0.3}]
+    g = make_core(_elm(rated)).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
+    assert [(b.hypothesis.id, b.fit, b.ordinary_outcome) for b in g.baselines] == [("B_listing", 0.4, "a listing")]
+    gone = op.model_copy(update={"hypotheses": tuple(h.model_copy(update={"status": "rejected"}) if h.id == "B_listing" else h for h in op.hypotheses)})
+    assert make_core(_elm(rated)).assess(mission, gone, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0].baselines == ()

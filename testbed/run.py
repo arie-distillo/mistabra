@@ -22,6 +22,8 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
+import mistabra
+
 from .harness import run_scenario
 from .metrics import all_metrics
 from .scenario import discover
@@ -51,6 +53,9 @@ def run(settings_overrides: dict, only: list[str], log=print, jobs: int = 4, loo
     settings = Settings.from_env(**settings_overrides)
     core = Core(settings)
     scenarios = [s for s in discover() if not only or any(o in s.id for o in only)]
+    if not scenarios:
+        raise SystemExit(f"no scenario id contains {' or '.join(only)!r} (mistabra {mistabra.__version__}). If you expected one, "
+                         "update your copy: git pull")
     from mistabra.core.settings import describe_key
     log(f"testbed provider={settings.provider} ({describe_key(settings.provider) if settings.uses_real_llm else 'offline'}) model={settings.model} fast={settings.fast_model} reasoning={settings.reasoning or 'default'} standing={settings.standing} "
         f"scenarios={len(scenarios)} steps={sum(len(s.steps) * (max(1, len(s.operational.hypotheses)) if s.per_hypothesis else 1) for s in scenarios)}")

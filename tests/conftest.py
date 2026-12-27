@@ -43,7 +43,7 @@ def op():
 
 def complete(overrides: dict | None) -> dict:
     """Hand-written `episode.assess` answers in tests state only what a test is about (a stance, a claim, a fit). A real
-    answer must also give each supported hypothesis its fit, reach and baselines (prompts._complete sends it back
+    answer must also give each supported hypothesis its fit and reach, and rate the episode's baselines (it is sent back
     otherwise); this fills in neutral values for what a fixture leaves out, so each test keeps its point."""
     import json
 
@@ -67,9 +67,7 @@ def complete(overrides: dict | None) -> dict:
                 e.setdefault("fit", 0.5 if stance == "supports" else 0.1)
             if stance == "supports":
                 e.setdefault("reach", 0.3)
-                b = e.get("baselines")
-                if not b or (isinstance(b, dict) and not (b.get("assessed") or b.get("new"))):
-                    e["baselines"] = {"new": [{"claim": "nothing beyond ordinary activity", "ordinary_outcome": "nothing happens", "fit": 0.2}]}
+                out.setdefault("baselines", [{"baseline_id": "E1", "fit": 0.2}])
         return out
     out = dict(overrides or {})
     if "episode.assess" in out:

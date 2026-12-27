@@ -38,6 +38,7 @@ from .core.scoring import noisy_or, weight_of
 from .core.types import (
     Assessment,
     Episode,
+    EpisodeBaseline,
     Hypothesis,
     HypothesisRef,
     MissionContext,
@@ -101,6 +102,7 @@ class Casebook:
         self.assessments: list[dict] = []         # audit: one record per core call
         self.decisions: list[dict] = []           # audit: one record per analyst decision
         self.traj_assessment: dict[str, str] = {}  # trajectory id -> assessment id it came from
+        self.episode_baselines: dict[str, dict] = {}   # episode id -> {"text", "baselines"}: written once, reused in look-backs (v0.10)
         self._n = {"H": 0, "N": 0, "B": 0, "T": 0, "A": 0, "D": 0}
         self._lock = threading.Lock()
         self.path = Path(path) if path else None
@@ -231,8 +233,9 @@ class Casebook:
         trajectory carries a Lambda signal. Model errors propagate (nothing is stored for a failed call)."""
         before = {h.id for h in self.hyps}
         a = self.core.assess(self.mission, self.op, TrajectoryInput(episode=episode, signal=signal, hypothesis=hypothesis, risk=risk,
-                                                                    reason=reason), scope=scope, detail=detail)
+                                                                    reason=reason, baselines=self._baselines_for(episode)), scope=scope, detail=detail)
         with self._lock:
+            self._remember_baselines(episode, a)
             hids, tids = self._keep(a, episode)
             if not a.groups and hypothesis is None:
                 self.unattached.append({"episode": episode.model_dump(mode="json"), "risk": risk})
@@ -258,8 +261,11 @@ class Casebook:
                 self.lookback_budget -= len(picked)
             for u in picked:
                 ep = Episode.model_validate(u["episode"])
-                b = self.core.assess(self.mission, self.op, TrajectoryInput(episode=ep, hypothesis=h.id, risk=h.risk_id, lookback=True))
+                b = self.core.assess(self.mission, self.op, TrajectoryInput(episode=ep, hypothesis=h.id, risk=h.risk_id, lookback=True,
+                                                                            baselines=self._baselines_for(ep)))
                 calls += b.provenance.calls
+                with self._lock:
+                    self._remember_baselines(ep, b)
                 kept = [g for g in b.groups if g.target.stance in ("supports", "weakens")
                         and (g.target.hypothesis.id == h.id or g.target.hypothesis.refines == h.id)]   # + a sharpening it caused
                 if not kept:
@@ -280,6 +286,14 @@ class Casebook:
                                               "episodes": [{"index": i, "text": c["episode"]["text"]} for i, c in enumerate(cands)]},
                                 prompt=LOOKBACK)
         return [cands[i] for i in dict.fromkeys(out.indices) if 0 <= i < len(cands)][: self.per_hypothesis]
+
+    def _baselines_for(self, ep: Episode) -> tuple[EpisodeBaseline, ...]:
+        kept = self.episode_baselines.get(ep.id)
+        return tuple(EpisodeBaseline.model_validate(b) for b in kept["baselines"]) if kept and kept["text"] == ep.text else ()
+
+    def _remember_baselines(self, ep: Episode, a: Assessment) -> None:
+        if a.baselines:
+            self.episode_baselines[ep.id] = {"text": ep.text, "baselines": [b.model_dump(mode="json") for b in a.baselines]}
 
     # ================================================================ keeping what the core returned
     def _keep(self, a: Assessment, episode: Episode, lookback_for: str | None = None) -> tuple[list[str], list[str]]:
@@ -305,6 +319,8 @@ class Casebook:
             self.traj_assessment[tid] = aid
             for b in g.baselines:
                 bid = self._hyp_id(b.hypothesis, risk_id, "baseline", baseline_of=hid)
+                # one trajectory per episode and baseline, however many hypotheses it is weighed against (v0.10)
+                self.trs = [x for x in self.trs if not (x.role == "baseline" and x.episode_id == t.episode_id and x.hypothesis_id == bid)]
                 btid = f"{self._next('T')}-{t.episode_id}-{bid}"
                 self.trs.append(StoredTrajectory(id=btid, episode_id=t.episode_id, occurred=occ, hypothesis_id=bid, risk_id=risk_id,
                                                  role="baseline", signal=b.signal.content, score=b.score, fit=b.fit, reach=0.0,
@@ -322,16 +338,16 @@ class Casebook:
         return hids, tids
 
     def _hyp_id(self, ref: HypothesisRef, risk_id: str, role: str, baseline_of: str | None = None, lam: bool = False) -> str:
+        def compete(hid: str) -> str:
+            i = self._find(hid)
+            if baseline_of and baseline_of not in self.hyps[i].baseline_of:
+                self.hyps[i] = self.hyps[i].model_copy(update={"baseline_of": self.hyps[i].baseline_of + (baseline_of,)})
+            return hid
         if ref.id and self.hypothesis(ref.id) is not None:
-            if baseline_of:
-                i = self._find(ref.id)
-                h = self.hyps[i]
-                if baseline_of not in h.baseline_of:
-                    self.hyps[i] = h.model_copy(update={"baseline_of": h.baseline_of + (baseline_of,)})
-            return ref.id
+            return compete(ref.id)
         same = next((h for h in self.hyps if h.risk_id == risk_id and h.role == role and _norm(h.claim) == _norm(ref.claim)), None)
         if same:
-            return self._live(same).id
+            return compete(same.id) if role == "baseline" else self._live(same).id
         given = ref.origin == "given"
         if role == "primary" and ref.refines:   # v0.9.1: one live refinement per hypothesis; a sharper one refines the current form
             ref = ref.model_copy(update={"refines": self.op.tip(ref.refines)})
@@ -446,7 +462,7 @@ class Casebook:
         return {"hypotheses": [h.model_dump(mode="json", by_alias=True) for h in self.hyps],
                 "trajectories": [t.model_dump(mode="json") for t in self.trs], "unattached": self.unattached,
                 "assessments": self.assessments, "decisions": self.decisions, "traj_assessment": self.traj_assessment,
-                "counters": self._n, "mission_version": self.mission.version, "format": FORMAT}
+                "episode_baselines": self.episode_baselines, "counters": self._n, "mission_version": self.mission.version, "format": FORMAT}
 
     def _save(self):
         if self.path is None:
@@ -474,6 +490,7 @@ class Casebook:
         self.trs = [StoredTrajectory.model_validate(t) for t in st.get("trajectories", [])]
         self.unattached, self.assessments = st.get("unattached", []), st.get("assessments", [])
         self.decisions, self.traj_assessment = st.get("decisions", []), st.get("traj_assessment", {})
+        self.episode_baselines = st.get("episode_baselines", {})
         self._n.update(st.get("counters", {}))
 
 

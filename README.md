@@ -31,8 +31,9 @@ against it.
 
 **Every hypothesis is assessed alongside baseline hypotheses, and Mistabra writes them itself.** Weighing competing
 hypotheses is established practice, but the analyst usually chooses which alternatives to list, and the ones we don't
-think of are the ones that trap us. For every hypothesis an observation supports, Mistabra adds baseline hypotheses:
-everyday causes that could account for the same observation. A signal scores by how well the hypothesis fits the
+think of are the ones that trap us. Mistabra writes baseline hypotheses for each relevant observation: everyday causes that
+could account for it. It writes them without seeing any hypothesis, the analyst's or its own, so they are not shaped by
+what anyone already suspects. A signal scores by how well the hypothesis fits the
 observation: higher when it fits better than its baselines, lower when a baseline fits better. The baselines and their
 fit are always shown, so the analyst sees what else could be true.
 
@@ -66,7 +67,7 @@ the same way.
 | | Chat assistant | ACH tools | Alerting rules | **Mistabra** |
 | --- | --- | --- | --- | --- |
 | Keeps weak signals and combines them | no | manual | thresholds | **yes** |
-| Writes baseline hypotheses itself, every time | if asked | analyst lists them | no | **yes, always** |
+| Writes baseline hypotheses itself, without seeing the hypothesis | no | analyst lists them | no | **yes, always** |
 | Looks beyond the hypotheses already held | no | no | fixed rules | **yes** |
 | Accepts an analyst's intuition before it can be explained | ad hoc, if asked | no | no | **yes** |
 | Records reasoning and decisions | no | partly | alert log | **yes** |

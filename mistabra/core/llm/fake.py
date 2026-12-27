@@ -202,33 +202,32 @@ class FakeProvider:
         return {"relevant": rel, "confidence": 0.8 if rel else 0.85, "radar": radar, "touches": touches,
                 "why": "fake triage" if rel else "", "content": content(text) if rel else None}
 
+    # ---- baselines: written from the episode alone, rated in the assessment
+    def _episode_baselines(self, d):
+        low = d["episode"]["text"].lower()
+        outs = next(o for pat, o in ORDINARY if re.search(pat, low))
+        return {"baselines": [{"claim": c, "ordinary_outcome": o} for o, c in outs][: d.get("max", 3)]}
+
     # ---- assessment
-    def _baselines(self, ep, stored, max_new):
-        low = ep.lower()
+    @staticmethod
+    def _rate(ep, listed):
         f = round(max(0.05, (0.85 if benign(ep) else 0.5) - 0.15 * len(mods(ep))), 3)
-        assessed = [{"baseline_id": b["id"], "fit": f, "ordinary_outcome": b["claim"], "rationale": f"If {b['claim']}, the episode is ordinary."}
-                    for b in stored]
-        new = []
-        if not assessed or benign(ep):
-            outs = next(o for pat, o in ORDINARY if re.search(pat, low))
-            have = {b["claim"].lower() for b in stored}
-            new = [{"claim": c, "ordinary_outcome": o, "rationale": f"If {c}, the episode is ordinary and ends in {o}.", "fit": f}
-                   for o, c in outs if c.lower() not in have][: max_new if not stored else 1]
-        return {"assessed": assessed, "new": new}
+        old = {b["claim"].lower(): b["id"] for b in listed if b.get("earlier")}
+        return [{"baseline_id": b["id"], "fit": f, "same_as": old.get(b["claim"].lower()), "rationale": f"If {b['claim']}, the episode is ordinary."}
+                for b in listed if not b.get("earlier")]
 
     def _episode_assess(self, d):
         ep = d["episode"]["text"]
         sig = d.get("signal")
         sig_text = ep + " " + ((sig or {}).get("note") or (sig or {}).get("summary") or "")
         out_signal = None if (sig or d.get("detected_signal")) else content(ep)
-        reach, mb = reach_of(ep), d.get("max_new_baselines", 3)
+        reach, rated = reach_of(ep), self._rate(ep, d.get("baselines", []))
         missing = ["occurrence time"] if not d["episode"].get("occurred") else []
         g = d.get("given_hypothesis")
         if g:
-            return {"relevant": True, "signal": out_signal, "given": {
+            return {"relevant": True, "signal": out_signal, "baselines": rated, "given": {
                 "stance": "supports", "fit": fit_of(sig_text, g["claim"]), "reach": reach, "entities": entities(ep), "missing": missing,
-                "rationale": f"If {g['claim'].lower()}, the episode is a step toward: {d['risk_text']}",
-                "baselines": self._baselines(ep, g.get("baselines", []), mb)}, "stored": [], "new": []}
+                "rationale": f"If {g['claim'].lower()}, the episode is a step toward: {d['risk_text']}"}, "stored": [], "new": []}
         negating = any(w in ep.lower() for w in ("cleared", "completed", "upgraded", "restored", "within normal", "ruled out"))
         stored = []
         for h in d.get("held_hypotheses", []):
@@ -237,16 +236,14 @@ class FakeProvider:
             v = {"hypothesis_id": h["id"], "stance": stance, "confidence": round(min(0.95, 0.45 + 0.1 * ov), 2),
                  "fit": 0.1 if stance == "weakens" else fit_of(sig_text, h["claim"]), "reach": reach, "missing": [],
                  "rationale": f"The episode bears on the held hypothesis '{h['claim']}' ({stance})."}
-            if stance == "supports":
-                v["baselines"] = self._baselines(ep, h.get("baselines", []), mb)
             stored.append(v)
         relevant = any(v["stance"] != "unrelated" for v in stored) or overlap(sig_text, d["risk_text"]) >= 1 or bool(sig) or bool(mods(ep))
         new = []
         if relevant and not any(v["stance"] != "unrelated" for v in stored) and d.get("max_new", 2) > 0:
             claim = claim_for(sig_text, d["risk_text"])
             new.append({"claim": claim, "fit": fit_of(sig_text, claim), "reach": reach, "entities": entities(ep), "missing": missing,
-                        "rationale": f"If {claim}, the episode is a step toward: {d['risk_text']}", "baselines": self._baselines(ep, [], mb)})
-        return {"relevant": relevant, "signal": out_signal if relevant else None, "stored": stored, "new": new}
+                        "rationale": f"If {claim}, the episode is a step toward: {d['risk_text']}"})
+        return {"relevant": relevant, "signal": out_signal if relevant else None, "baselines": rated, "stored": stored, "new": new}
 
     def _lookback_select(self, d):
         return {"indices": [e["index"] for e in d.get("episodes", [])][: d.get("max", 3)], "why": "fake: the most recent ones"}

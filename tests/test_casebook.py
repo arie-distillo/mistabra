@@ -5,7 +5,7 @@ from mistabra.casebook import Casebook
 from mistabra.core import Core, Episode, Settings
 from mistabra.core.llm.fake import FakeProvider
 
-from .conftest import HOUSE, complete, ep
+from .conftest import HOUSE, HOODED, complete, ep, make_core
 
 
 def _case(mission, op=None, path=None, **kw):
@@ -241,3 +241,26 @@ def test_a_second_refinement_refines_the_current_form_and_supersedes_it(mission)
     r2 = case._hyp_id(HypothesisRef(origin="articulated", claim="Sharper two", refines=p), "attack", "primary")
     assert case.hypothesis(r2).refines == r1
     assert [h.id for h in case.hypotheses() if h.status not in ("superseded", "rejected")] == [r2]
+
+
+# ---------------------------------------------------------------- v0.10: baselines belong to the episode
+def test_a_look_back_reuses_the_baselines_of_the_episode_and_they_survive_reopening(mission, tmp_path):
+    case = Casebook(make_core(), mission, path=tmp_path / "c.sqlite", lookback=False)
+    case.ingest(ep(HOUSE, eid="e1"))
+    calls = case.core.provider.calls
+    assert calls.count("episode.baselines") == 1
+    reopened = Casebook(case.core, mission, path=tmp_path / "c.sqlite", lookback=False)
+    h = reopened.add_hypothesis("Somebody is mapping homes on Elm Street", risk="attack")
+    found, _ = reopened.look_back(h)
+    assert found and calls.count("episode.baselines") == 1
+    bs = [x for x in reopened.hyps if x.role == "baseline" and h in x.baseline_of]
+    assert bs and all(len(b.baseline_of) >= 2 for b in bs)                       # the same ones compete with both hypotheses
+    pairs = [(t.episode_id, t.hypothesis_id) for t in reopened.trs if t.role == "baseline"]
+    assert len(pairs) == len(set(pairs))                                         # one trajectory per episode and baseline
+
+
+def test_an_episode_whose_text_changed_gets_new_baselines(mission):
+    case = Casebook(make_core(), mission, lookback=False)
+    case.ingest(ep(HOUSE, eid="e1"))
+    case.ingest(ep(HOODED, eid="e1"))
+    assert case.core.provider.calls.count("episode.baselines") == 2
