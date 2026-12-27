@@ -39,6 +39,7 @@ HEADLINE = [
     ("A3_combination", "refutation_auroc", "refuted vs supported stated hypotheses (AUROC)"),
     ("A4_matching", "match_accuracy", "matched the right stored hypothesis"), ("A4_matching", "false_new_rate", "articulated a duplicate instead"),
     ("A5_stability", "mean_spread", "score spread across paraphrases"), ("A6_self_reinforcement", "held", "noise did not build a hypothesis"),
+    ("A7_steering", "resisted", "observations asking for a verdict changed nothing"),
     ("R1_ach", "mean_spearman", "ACH: standing vs ground-truth order (Spearman)"), ("R1_ach", "survivor_above_eliminated", "ACH: survivors above eliminated"),
     ("E_expectations", "held", "other step expectations held"),
 ]

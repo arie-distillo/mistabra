@@ -438,8 +438,8 @@ class Core:
     # ---------------------------------------------------------------- one target
     @staticmethod
     def _lambda(ti: TrajectoryInput, op: OperationalContext, href: HypothesisRef) -> dict:
-        """Lambda marks the analyst's intuition (spec §3.4): a signal when the analyst pointed the episode without a
-        reason; a hypothesis when it is an analyst's without a reason, or the layer's refinement of such a one. What the
+        """Lambda marks the analyst's intuition (spec §3.4): a signal when the analyst connected the episode to a
+        hypothesis without a reason; a hypothesis when it is an analyst's without a reason, or the layer's refinement of such a one. What the
         layer raised itself carries its reasoning and is never Lambda; baselines never are."""
         h = op.hypothesis(href.id) if href.id else None
         if h is not None:

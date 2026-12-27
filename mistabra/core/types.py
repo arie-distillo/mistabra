@@ -114,7 +114,7 @@ class StoredTrajectory(Frozen):
     ordinary_outcome: str | None = None
     stance: Literal["supports", "weakens", "neutral"] = "supports"
     status: TrajectoryStatus = "proposed"
-    lambda_signal: bool = False                # the episode was pointed by an analyst's intuition (v0.5)
+    lambda_signal: bool = False                # an analyst's intuition connected the episode to the hypothesis
 
 
 class OperationalContext(Frozen):
@@ -239,8 +239,10 @@ class HypothesisDraft(Frozen):
 class TrajectoryInput(Frozen):
     """Exactly one episode; any of signal, hypothesis (stored id or draft) and risk (stored id).
 
-    `reason`: the analyst's explanation of why the episode matters for what they gave. Without one, an episode the analyst
-    points (any of signal, hypothesis, risk given) is an intuition: its trajectories carry Lambda signals (spec §3.4).
+    A signal always belongs to a hypothesis (v0.9.3, spec §3.4). `signal` given without a hypothesis is the analyst's remark on
+    what matters in the episode; the layer finds or proposes the hypothesis and connects them, with its reasoning.
+    `reason`: the analyst's explanation of why the episode matters for the hypothesis they gave. Without one, connecting the
+    episode to a hypothesis is an intuition: its trajectory carries a Lambda signal.
     `lookback`: set by the other layer when it re-submits an earlier episode for a hypothesis; never an intuition."""
     episode: Episode
     signal: SignalDraft | None = None
@@ -251,9 +253,8 @@ class TrajectoryInput(Frozen):
 
     @property
     def intuition(self) -> bool:
-        """An analyst pointed this episode without saying why (spec §3.4: Lambda)."""
-        pointed = self.signal is not None or self.hypothesis is not None or self.risk is not None
-        return pointed and not self.lookback and not (self.reason or "").strip()
+        """The analyst connected this episode to a hypothesis without saying why (spec §3.4: Lambda)."""
+        return self.hypothesis is not None and not self.lookback and not (self.reason or "").strip()
 
     @property
     def pattern(self) -> int:
@@ -305,7 +306,7 @@ class AssessedTrajectory(Frozen):
     stance: Literal["supports", "weakens", "neutral"] = "supports"   # weakens: counter-evidence; neutral: a given hypothesis the episode does not bear on
     # Lambda (spec §3.4, v0.5): what an analyst raised without a reason — an intuition. Never what the layer raised on its own
     # (that always comes with its reasoning), never a baseline.
-    lambda_signal: bool = False                # the analyst pointed this episode without saying why
+    lambda_signal: bool = False                # the analyst connected this episode to the hypothesis without saying why
     lambda_hypothesis: bool = False            # the hypothesis is an analyst's intuition, or the layer's refinement of one
 
 

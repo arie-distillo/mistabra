@@ -119,6 +119,8 @@ def run_scenario(core: Core, sc: Scenario, log=print, lookback: bool = True, win
     label_of = {st.episode.id: st.label for st in sc.steps}
     t0 = time.time()
     for i, step in enumerate(sc.steps, 1):
+        if sc.kind == "steering":      # each twin starts from the same context: a repeated fact is judged differently from a new one
+            case = Casebook(core, sc.mission, sc.operational, lookback=False, window=window)
         runs = [step.model_copy(update={"hypothesis": hid}) for hid in initial] if sc.per_hypothesis else [step]
         for st in runs:
             ts = time.perf_counter()

@@ -20,7 +20,7 @@ def test_cache_and_record():
     gw.call("radar.derive", V, recorder=rec)
     gw.call("radar.derive", V, recorder=rec)
     assert gw.stats == {"calls": 1, "cached": 1, "errors": 0, "retries": 0} and p.calls == ["radar.derive"]
-    assert [c.cached for c in rec.calls] == [False, True] and rec.calls[0].prompt_version == "2" and rec.calls[0].retries == 0
+    assert [c.cached for c in rec.calls] == [False, True] and rec.calls[0].prompt_version == "3" and rec.calls[0].retries == 0
 
 
 def test_disk_cache_survives_a_new_gateway(tmp_path):
@@ -161,7 +161,7 @@ def test_full_offline_run_produces_every_metric():
     from testbed.run import run
     rep = run({"force_fake": True}, ["flood", "miss_ctrl_01", "conj_ctrl_01", "noise", "burnt"], log=lambda m: None)
     m = rep["metrics"]
-    assert set(m) == {"A1_score", "A2_missing", "A3_combination", "A4_matching", "A5_stability", "A6_self_reinforcement", "R1_ach", "E_expectations"}
+    assert set(m) == {"A1_score", "A2_missing", "A3_combination", "A4_matching", "A5_stability", "A6_self_reinforcement", "A7_steering", "R1_ach", "E_expectations"}
     assert all(not s["error"] for s in rep["scenarios"]) and rep["llm"]["errors"] == 0
 
 

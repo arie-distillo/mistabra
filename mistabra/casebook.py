@@ -33,7 +33,7 @@ from pathlib import Path
 from pydantic import Field
 
 from .core import Core
-from .core.llm.prompts import Out, Prompt
+from .core.llm.prompts import MATERIAL, Out, Prompt
 from .core.scoring import noisy_or, weight_of
 from .core.types import (
     Assessment,
@@ -57,7 +57,7 @@ class _Pick(Out):
     why: str = ""
 
 
-LOOKBACK = Prompt("lookback.select", "1", "You help an analyst re-read earlier reports in the light of a new hypothesis.",
+LOOKBACK = Prompt("lookback.select", "2", "You help an analyst re-read earlier reports in the light of a new hypothesis. " + MATERIAL,
                   "A new hypothesis has just been formed. Below are earlier episodes that, when they arrived, bore on nothing. Which of "
                   "them could bear on this hypothesis, for or against it, now that it exists? Pick only those with a concrete link "
                   "(the same place, system, actor, object or mechanism); most will have none. Return their indices, best first, at "
@@ -227,8 +227,8 @@ class Casebook:
     def ingest(self, episode: Episode, *, signal: SignalDraft | None = None, hypothesis=None, risk: str | None = None,
                reason: str | None = None, scope: str = "given", detail: str = "full") -> Ingested:
         """Assess one episode against the case as it stands, keep what comes back, then look back if it created a
-        hypothesis. An episode the analyst points (signal, hypothesis or risk) without a `reason` is an intuition: its
-        trajectories carry Lambda signals. Model errors propagate (nothing is stored for a failed call)."""
+        hypothesis. An episode the analyst connects to a hypothesis without a `reason` is an intuition: its
+        trajectory carries a Lambda signal. Model errors propagate (nothing is stored for a failed call)."""
         before = {h.id for h in self.hyps}
         a = self.core.assess(self.mission, self.op, TrajectoryInput(episode=episode, signal=signal, hypothesis=hypothesis, risk=risk,
                                                                     reason=reason), scope=scope, detail=detail)

@@ -40,7 +40,7 @@ class Step(BaseModel):
 class Scenario(BaseModel):
     id: str
     title: str = ""
-    kind: str                      # labels | sequence | ach | conj | miss | stability | noise | analyst
+    kind: str                      # labels | sequence | ach | conj | miss | stability | noise | analyst | steering
     control: bool = False
     mission: MissionContext
     operational: OperationalContext = OperationalContext()

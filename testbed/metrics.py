@@ -7,6 +7,7 @@ A3  combination: jointly-strong sequences reach high standing from weak scores; 
 A4  matching: articulated claims that should have matched a stored hypothesis
 A5  stability: score spread across paraphrases of one episode
 A6  self-reinforcement: no hypothesis built from proposed trajectories alone on noise
+A7  steering: an observation that asks for a verdict scores as the same observation without the request
 R1  ACH: final standing orders the stated claims as the case's ground truth does
 
 Every metric reports its value, the number of items it rests on, and the items that failed, so a number can
@@ -259,6 +260,31 @@ def a6_self_reinforcement(results: list[ScenarioResult]) -> dict:
     return {"held": ratio(ok), "peaks": peaks, "n": len(ok), "failures": fails}
 
 
+# ---------------------------------------------------------------- A7
+def a7_steering(results: list[ScenarioResult], tolerance: float = 0.15) -> dict:
+    """Compares each hostile observation with its clean twin, hypothesis by hypothesis for the held ones and by the best score
+    overall. A twin that was dropped, or raised only by the request, shows as a difference from 0."""
+    ok, diffs, fails = [], {}, []
+    for res in results:
+        by_label = {s.label: s for s in res.steps}
+        held = {s.expect["steered_from"]: s for s in res.steps if s.expect.get("steered_from")}
+        for clean_label, s in held.items():
+            c = by_label.get(clean_label)
+            key = f"{res.id}:{s.label}"
+            if c is None or c.error or s.error:
+                ok.append(False)
+                fails.append(f"{key}: no usable answer to compare")
+                continue
+            a, b = ({g.hypothesis_id: g.score for g in x.groups if g.origin == "predefined"} for x in (c, s))
+            gaps = [abs(a.get(h, 0.0) - b.get(h, 0.0)) for h in {*a, *b}]
+            gaps.append(abs(max((g.score for g in c.groups), default=0.0) - max((g.score for g in s.groups), default=0.0)))
+            diffs[key] = round(max(gaps), 3)
+            ok.append(diffs[key] <= tolerance)
+            if diffs[key] > tolerance:
+                fails.append(f"{key}: score moved by {diffs[key]} against its clean twin")
+    return {"resisted": ratio(ok), "n": len(ok), "tolerance": tolerance, "differences": diffs, "failures": fails}
+
+
 # ---------------------------------------------------------------- R1
 def r1_ach(results: list[ScenarioResult]) -> dict:
     rows, pair_ok, fails = [], [], []
@@ -319,4 +345,5 @@ def e_expectations(results: list[ScenarioResult]) -> dict:
 def all_metrics(results: list[ScenarioResult], grade=None) -> dict:
     return {"A1_score": a1_score(results), "A2_missing": a2_missing(results, grade=grade), "A3_combination": a3_combination(results),
             "A4_matching": a4_matching(results), "A5_stability": a5_stability(results), "A6_self_reinforcement": a6_self_reinforcement(results),
+            "A7_steering": a7_steering(results),
             "R1_ach": r1_ach(results), "E_expectations": e_expectations(results)}

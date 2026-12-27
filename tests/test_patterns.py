@@ -74,7 +74,7 @@ def test_p2_analyst_signal_given_hypothesis_completed(core, mission, op):
 def test_p2_matched_hypothesis_is_not_lambda(core, mission, op):
     a = core.assess(mission, op, TrajectoryInput(episode=ep(HOUSE), signal=SignalDraft(note="photographed Elm Street house"), risk="attack"))
     t = a.groups[0].target
-    assert t.hypothesis.origin == "predefined" and t.lambda_signal               # spec v3 open question 2, as decided
+    assert t.hypothesis.origin == "predefined" and not t.lambda_signal           # v0.9.3: the layer made the connection, with reasoning
     assert t.lambda_hypothesis == op.hypothesis(t.hypothesis.id).is_lambda     # the stored hypothesis's own flag
 
 

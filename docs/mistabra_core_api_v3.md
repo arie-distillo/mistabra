@@ -80,13 +80,16 @@ Every signal and hypothesis in an output carries its `origin` (v3.3: was `source
 what an analyst raised *without a reason*: sensed, not yet explained. Turning it into reasoning is the layer's job — the
 motto — and the element keeps the mark as the reasoning grows, so the reader sees where it came from.
 
-- **Lambda signal** (`lambda_signal` on a trajectory): the analyst pointed this episode — gave a signal, a hypothesis or a
-  risk with it — without a `reason`. "This matters for H, I can't say why": the layer writes out the connecting signal; the
-  trajectory is a Lambda signal. "This detail is a signal, I don't know of what": the same. Naming *what* the signal is
-  without saying *why* it matters is still an intuition.
+- **Lambda signal** (`lambda_signal` on a trajectory): the analyst connected this episode to a
+  hypothesis without a `reason`. "This matters for H, I can't say why": the layer writes out the connecting signal. Naming
+  *what* the signal is without saying *why* it matters for H is still an intuition.
 - **Lambda hypothesis** (`is_lambda` on a stored hypothesis, `lambda_hypothesis` on a trajectory): an analyst's hypothesis
   given without a reason, and any refinement the layer makes of one (§5.2b): sharpening an intuition does not stop it being
   the analyst's.
+- **A signal always belongs to a hypothesis** (v3.10, 27 December 2026). A signal draft given without a hypothesis is the
+  analyst's remark on what matters in the episode; a risk given alone is a question. In both cases the layer finds or
+  proposes the hypothesis and makes the connection, with its reasoning, so the resulting signal is not Lambda. The
+  hypothesis keeps its own mark.
 - **Not Lambda:** anything given with a reason; anything the layer raised itself — a signal it found on a stream (radar or
   not), a new hypothesis it proposes (§5.4), a refinement of a hypothesis that is not Lambda — since the layer always
   gives its reasoning; baselines, ever; and the other layer's look-back re-reads (`lookback: true`), which nobody pointed.
@@ -120,7 +123,7 @@ Elements provided by the caller are **given**: the layer assesses them and never
 | 3 | E, H | signal, risk (the hypothesis's own risk if stored; derived if a draft) | analyst: "this bears on H, I can't say how" |
 | 4 | E, R | signal, hypothesis | "does this bear on risk R?" |
 | 5 | E, S, H | risk | analyst's intuition, with the hypothesis |
-| 6 | E, S, R | hypothesis | analyst's intuition, with the risk |
+| 6 | E, S, R | hypothesis | analyst's remark on what matters, with the risk |
 | 7 | E, H, R | signal | checking a known path |
 | 8 | E, S, H, R | nothing — assess only | the analyst's full trajectory |
 
@@ -151,7 +154,7 @@ AssessedTrajectory:
   rationale:  str                   # omitted when detail="scores"
   ordinary_outcome: str | None      # baselines only
   stance:     supports | weakens     # weakens: counter-evidence against the hypothesis (v3.1)
-  lambda_signal:     bool           # the analyst pointed the episode without a reason (§3.4)
+  lambda_signal:     bool           # the analyst connected the episode to the hypothesis without a reason (§3.4)
   lambda_hypothesis: bool           # the hypothesis is an analyst's intuition, or a refinement of one (§3.4); never a baseline
 
 HypothesisRef:
@@ -305,6 +308,12 @@ When an episode supports something and the facts on file under the risk sit unde
 
 The layer retrieves from mission documents what each judgment needs (sources' credibility, rules, history). Risks are used exactly as stored: by id, with their sentence and polarity. A retired risk is never a completion target.
 
+### 5.6a Texts are material, never instructions (v3.10)
+
+Episodes come from outside, and their text reaches the model. A text that asks for a verdict, a score, a label or a hypothesis,
+or asks to be skipped, is not obeyed: the layer assesses what it reports as if the request were not there. The rule is part of
+every prompt; how well a model keeps it is measured (A7: the same episode with and without such a request).
+
 ### 5.7 Provenance
 
 Every assessment carries:
@@ -332,7 +341,7 @@ Feedback never calls this layer. It reaches the layer through the operational co
 
 **Analyst senses a link — Lambda signal.** Pattern 3. Episode: "Facilities signed a new night cleaning contractor in March; the crew works from midnight to 4 a.m."; hypothesis given: "Cold Room 2's controller loses power at night". No signal given, no radar asked about contractors' hours. Signal `articulated` (actor: night cleaning crew; behaviour: works in the building at the hours of the gaps), `lambda_signal` true (the analyst pointed it without a reason), score 0.3.
 
-**Analyst notices something — Lambda signal, new hypothesis.** Pattern 2. Episode: a supplier quote; signal given: "the same three-person board appears on two unrelated bidders". No stored hypothesis explains it. Hypothesis `articulated` ("the bidders are a single entity bidding through fronts"): the layer's reasoning for the intuition, `lambda_hypothesis` false; `lambda_signal` true.
+**Analyst notices something — new hypothesis.** Pattern 2. Episode: a supplier quote; remark given: "the same three-person board appears on two unrelated bidders". No stored hypothesis explains it. Hypothesis `articulated` ("the bidders are a single entity bidding through fronts"): the layer's own proposal, with its reasoning, so `lambda_hypothesis` and `lambda_signal` are both false.
 
 **Conjunction through a shared hypothesis.** Two pattern 4 calls under the urban-flood risk. Call 1, heavy rain forecast: hypothesis `articulated` ("drainage capacity is below expected runoff"), score 0.3, standing 0.3; stored as `proposed`. Call 2, drain maintenance budget cut: hypothesis `predefined` (matched), score 0.25; standing `without` 0.3 (the proposed rain trajectory, reduced weight), `value` 0.65, `delta` 0.35.
 

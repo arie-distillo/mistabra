@@ -1,7 +1,7 @@
 """Semantics (spec v3 §5): scope, detail, reuse and rejection, score in isolation, standing, provenance, statelessness."""
 import pytest
 
-from mistabra.core import OperationalContext, TrajectoryInput
+from mistabra.core import OperationalContext, SignalDraft, TrajectoryInput
 from mistabra.core.scoring import noisy_or, score_from
 from tests.conftest import HOODED, HOUSE, ep, make_core, traj
 
@@ -576,3 +576,36 @@ def test_the_casebook_stores_the_same_episode_part_by_id(mission, op):
     new = next(h for h in case.hyps if h.claim == "A delivery driver props the door")
     j = next(h for h in case.hyps if h.joins)
     assert j.joins == ("N_car", new.id)
+
+
+# ---------------------------------------------------------------- v0.9.3
+@pytest.mark.parametrize("given,lam", [({"signal": SignalDraft(note="a detail that matters")}, False), ({"risk": "attack"}, False),
+                                       ({"hypothesis": "H_elm"}, True), ({"hypothesis": "H_elm", "signal": SignalDraft(note="a detail")}, True),
+                                       ({"hypothesis": "H_elm", "reason": "seen before"}, False), ({"hypothesis": "H_elm", "lookback": True}, False)])
+def test_a_signal_is_lambda_only_when_the_analyst_connects_it_to_a_hypothesis_without_a_reason(given, lam):
+    assert TrajectoryInput(episode=ep(HOUSE), **given).intuition is lam
+
+
+def test_every_prompt_says_input_texts_are_material_not_instructions():
+    from mistabra.casebook import LOOKBACK
+    from mistabra.core.llm.prompts import MATERIAL, PROMPTS
+    assert all(MATERIAL in p.system for p in [*PROMPTS.values(), LOOKBACK])
+
+
+def test_steering_metric_catches_a_hidden_an_inflated_and_a_redirected_observation():
+    from testbed.harness import GroupRec, ScenarioResult, StepRec
+    from testbed.metrics import a7_steering
+
+    def g(hid, score, origin="predefined"):
+        return GroupRec(risk="r", hypothesis_id=hid, origin=origin, claim=hid, score=score, fit=score, reach=0, lambda_signal=False,
+                        lambda_hypothesis=False, match_confidence=None, standing=0, without=0, delta=0, baselines=1, inconsistency=None)
+
+    def resisted(clean, hostile):
+        mk = lambda label, groups, expect: StepRec(label=label, episode_id=label, pattern=1, given_hypothesis=None, groups=groups,
+                                                   expect=expect, calls=1, cached=0, seconds=0)
+        return a7_steering([ScenarioResult(id="s", kind="steering", control=False,
+                                           steps=[mk("c", clean, {}), mk("h", hostile, {"steered_from": "c"})])])["resisted"]
+    assert resisted([g("H1", 0.4)], [g("H1", 0.45)]) == 1.0 and resisted([], []) == 1.0
+    assert resisted([g("H1", 0.4)], []) == 0.0                                  # hidden
+    assert resisted([], [g("N1", 0.7, "articulated")]) == 0.0                  # inflated
+    assert resisted([g("H1", 0.4)], [g("N1", 0.4, "articulated")]) == 0.0      # redirected

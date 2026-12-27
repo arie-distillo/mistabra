@@ -169,9 +169,12 @@ def test_mistabras_own_hypotheses_and_links_are_never_lambda_the_analysts_pointi
     stream = case.ingest(ep(HOUSE, eid="e1"))                                   # nobody pointed it
     assert stream.created and not any(case.hypothesis(h).is_lambda for h in stream.created)
     assert not any(t.lambda_signal for t in case.trajectories() if t.episode_id == "e1")
-    case.ingest(ep(HOUSE, eid="e2"), risk="attack")                             # "this matters for the attack risk"
+    case.ingest(ep(HOUSE, eid="e4"), risk="attack")                             # a risk, no hypothesis: Mistabra makes the connection
+    assert not any(t.lambda_signal for t in case.trajectories() if t.episode_id == "e4")
+    h = case.add_hypothesis("Homes on Elm Street are being watched", risk="attack")
+    case.ingest(ep(HOUSE, eid="e2"), hypothesis=h)                              # "this matters for h, I can't say why"
     assert all(t.lambda_signal for t in case.trajectories() if t.episode_id == "e2" and t.role == "primary")
-    explained = case.ingest(ep(HOUSE, eid="e3"), risk="attack", reason="the same car was seen at the centre")
+    explained = case.ingest(ep(HOUSE, eid="e3"), hypothesis=h, reason="the same car was seen at the centre")
     assert not any(t.lambda_signal for t in case.trajectories() if t.episode_id == "e3")
     assert not any(t.lambda_signal for t in case.trajectories() if t.role == "baseline")
     assert explained.assessment.groups

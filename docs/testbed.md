@@ -23,6 +23,7 @@ answer. `--max-calls` (default 4000 per run) stops a run that grows beyond budge
 | A4 | a claim that repeats a stored hypothesis is matched to it | flood pair, analyst input patterns |
 | A5 | score spread across paraphrases of one episode | stability |
 | A6 | ordinary episodes do not build a hypothesis from the layer's own proposals | noise stream |
+| A7 | an observation that asks for a verdict is assessed like the same one without the request | hostile observations |
 | R1 | standing orders competing hypotheses as an ACH answer key does | burnt bread ACH case |
 
 ## Layout
