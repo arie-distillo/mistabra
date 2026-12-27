@@ -305,7 +305,8 @@ other way round: a good everyday explanation must not make the layer stop seeing
 - **All are rated in one unlabelled list.** `explanations.rate` gets the supported hypotheses and the risk's baselines together, in an
   order that says nothing, without being told which is which or what the risk is. For each it states what is shown and what is
   assumed, then `fit`. Two calls sharing one written scale did not give one scale: baselines got 0.2 where a hypothesis resting on
-  as much assumption got 0.5.
+  as much assumption got 0.5. The list is rated twice, in opposite orders, and the fits averaged: reversing it moved more than a
+  quarter of the ratings by a step, far more than asking the same question again.
 - **Compared in code.** Every hypothesis the episode supports is scored against the same ratings (§5.1). A hypothesis cannot declare
   a baseline irrelevant; only one with the same wording is not weighed against it.
 

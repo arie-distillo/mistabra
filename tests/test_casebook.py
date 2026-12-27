@@ -248,14 +248,14 @@ def test_the_baselines_of_a_risk_are_kept_and_updated_only_when_needed(mission, 
     case = Casebook(make_core(), mission, path=tmp_path / "c.sqlite", lookback=False)
     calls = case.core.provider.calls
     case.ingest(ep(HOUSE, eid="e1"), risk="attack")
-    assert calls.count("baselines.update") == 1 and calls.count("explanations.rate") == 1
+    assert calls.count("baselines.update") == 1 and calls.count("explanations.rate") == 2                 # one list, both orders
     case.ingest(ep(HOUSE + " Again.", eid="e2"), risk="attack")                  # explained by what is on file
     assert calls.count("baselines.update") == 1
     reopened = Casebook(case.core, mission, path=tmp_path / "c.sqlite", lookback=False)
     assert [(o.risk_id, o.episode_id) for o in reopened.observations] == [("attack", "e1"), ("attack", "e2")]
     h = reopened.add_hypothesis("Somebody is mapping homes on Elm Street", risk="attack")
     found, _ = reopened.look_back(h)
-    assert found and calls.count("baselines.update") == 1 and calls.count("explanations.rate") == 4    # two re-reads for the new hypothesis, no new baselines
+    assert found and calls.count("baselines.update") == 1 and calls.count("explanations.rate") == 8    # two re-reads for the new hypothesis, no new baselines
     bs = [x for x in reopened.hyps if x.role == "baseline" and h in x.baseline_of]
     assert bs and all(len(b.baseline_of) >= 2 for b in bs)                       # the same ones compete with both hypotheses
     pairs = [(t.episode_id, t.hypothesis_id) for t in reopened.trs if t.role == "baseline"]

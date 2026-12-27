@@ -522,25 +522,33 @@ class Core:
         listed = [("baseline", k, offered[k].claim) for k in offered] + [("hypothesis", str(i), e.href.claim) for i, e in enumerate(sup)]
         listed.sort(key=lambda x: hashlib.sha256(f"{ep.id}|{x[2]}".encode()).hexdigest())      # an order that says nothing, and is repeatable
         seen = [o for o in op.observations if o.risk_id == risk.id and o.episode_id != ep.id][-self.settings.max_observations:]
-        out = self.gw.call("explanations.rate", {
-            "context": self._snippets(mission, ep.text + " " + risk.text, 4), "earlier": [o.text for o in seen],
-            "observation": {"text": ep.text, "source": ep.source, "occurred": ep.occurred},
-            "explanations": [{"id": f"x{n + 1}", "explanation": claim} for n, (_, _, claim) in enumerate(listed)]}, recorder=run.rec)
-        by = {r.id: r for r in reversed(out.ratings)}
+        base = {"context": self._snippets(mission, ep.text + " " + risk.text, 4), "earlier": [o.text for o in seen],
+                "observation": {"text": ep.text, "source": ep.source, "occurred": ep.occurred}}
+
+        def ask(order):
+            out = self.gw.call("explanations.rate", {**base, "explanations": [{"id": f"x{n + 1}", "explanation": listed[i][2]} for n, i in enumerate(order)]},
+                               recorder=run.rec)
+            got = {r.id: r for r in reversed(out.ratings)}
+            return {i: got[f"x{n + 1}"] for n, i in enumerate(order) if f"x{n + 1}" in got}
+        # Asked in both orders and averaged (v0.13.3). On 20 observations from all domains, reversing the list moved 28% of the
+        # ratings by a step, asking the same question twice 5%, and the average of both orders none.
+        idx = list(range(len(listed)))
+        first, second = _pmap(ask, [idx, idx[::-1]])
         res = []
         for n, (kind, key, _) in enumerate(listed):
-            r = by.get(f"x{n + 1}")
-            if r is None:
+            rs = [o[n] for o in (first, second) if n in o]
+            if not rs:
                 continue
+            r, fit = rs[0], round(sum(x.fit for x in rs) / len(rs), 3)
             if kind == "hypothesis":
-                sup[int(key)].fit = r.fit
+                sup[int(key)].fit = fit
                 continue
             b = offered[key]
             new = isinstance(b, NewBaseline)
             ref = (HypothesisRef(origin="articulated", claim=b.claim) if new else
                    HypothesisRef(origin="predefined", id=b.id, version=b.version, claim=b.claim, match_confidence=1.0, status=b.status))
             res.append((ref, (b.ordinary_outcome if new else "") or b.claim,
-                        f"Shown: {r.shown or 'nothing'}. Assumed: {r.assumed or 'nothing'}.", r.fit))
+                        f"Shown: {r.shown or 'nothing'}. Assumed: {r.assumed or 'nothing'}.", fit))
         return tuple(res)
 
     # ---------------------------------------------------------------- one target

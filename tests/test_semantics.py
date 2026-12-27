@@ -653,7 +653,7 @@ def test_every_hypothesis_of_a_risk_meets_the_same_baselines(mission):
     a = core.assess(mission, OperationalContext(), TrajectoryInput(episode=ep(HOUSE), risk="attack"))
     assert [[(b.hypothesis.claim, b.fit, b.ordinary_outcome) for b in g.baselines if "surveyor" in b.hypothesis.claim] for g in a.groups] == \
         [[("a surveyor takes photos for a listing", 0.4, "a listing")]] * 2
-    assert core.provider.calls.count("explanations.rate") == 1 and a.groups[0].baselines[0].rationale == "Shown: x. Assumed: y."
+    assert core.provider.calls.count("explanations.rate") == 2 and a.groups[0].baselines[0].rationale == "Shown: x. Assumed: y."
 
 
 def test_the_assessment_sees_no_baseline_and_the_rater_no_labels(mission, op):
@@ -769,3 +769,10 @@ def test_baselines_that_explain_most_episodes_are_offered_first(op):
     more = tuple(Hypothesis(id=i, risk_id="attack", claim=i, role="baseline") for i in ("B2", "B3", "B4"))
     ctx = op.model_copy(update={"hypotheses": op.hypotheses + more, "trajectories": trs})
     assert [h.id for h in ctx.baselines_for("attack")] == ["B2", "B3", "B4", "B_listing"]
+
+
+def test_the_order_of_the_list_cannot_favour_an_explanation(mission, op):
+    """A rater that always prefers what it reads first gives every explanation the same fit once both orders are averaged."""
+    n_first = lambda d: {"ratings": [{"id": e["id"], "fit": 0.8 - 0.6 * k / max(1, len(d["explanations"]) - 1)} for k, e in enumerate(d["explanations"])]}
+    g = make_core(_elm(n_first)).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
+    assert {g.target.fit, *(b.fit for b in g.baselines)} == {0.5} and len(g.baselines) >= 2
