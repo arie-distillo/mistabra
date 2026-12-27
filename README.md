@@ -71,6 +71,13 @@ the same way.
 | Accepts an analyst's intuition before it can be explained | ad hoc, if asked | no | no | **yes** |
 | Records reasoning and decisions | no | partly | alert log | **yes** |
 
+## Built for accountable work
+
+- **Your data can stay with you:** Mistabra runs as a library in your environment and works with local models.
+- **Every assessment can be traced:** the reasoning, the baseline hypotheses and the score are kept together.
+- **Every decision is recorded:** who confirmed or rejected, when, and why.
+- **Quality is tested openly:** the [testbed](docs/testbed.md) ships with the library, so you can run it on your own model.
+
 ## Quickstart
 
 ```bash
