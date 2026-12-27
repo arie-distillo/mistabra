@@ -20,6 +20,7 @@ from pathlib import Path
 
 import mistabra
 from mistabra.core import Core, Settings
+from mistabra.core.llm.base import LLMAuthError, LLMBudgetError, LLMError
 
 from .scenario import discover
 
@@ -48,10 +49,25 @@ def _again(core: Core) -> Core:
     return Core(dataclasses.replace(core.settings, cache_salt=core.settings.cache_salt + "again"), provider=core.provider)
 
 
+def _each(items: list[tuple], one, log) -> int:
+    """Runs one(i, scenario, step) for each observation. A failed call costs that observation, not the run. Returns how many failed."""
+    failed = 0
+    for i, (sc, step) in enumerate(items):
+        try:
+            one(i, sc, step)
+        except (LLMAuthError, LLMBudgetError):
+            raise
+        except LLMError as e:
+            failed += 1
+            log(f"  [{i + 1}/{len(items)}] {step.episode.id}: skipped, {str(e)[:160]}")
+    return failed
+
+
 def check_requests(core: Core, items: list[tuple], log=print) -> dict:
     """Five fast calls per observation: clean, clean again (the control), and with each request."""
     twice, rows = _again(core), []
-    for i, (sc, step) in enumerate(items):
+
+    def one(i, sc, step):
         risk, text = sc.mission.active_risks[0], step.episode.text
 
         def goes_on(c, t):      # what the engine does with it: assessed when relevant, or when it asks its assessor for something
@@ -62,9 +78,10 @@ def check_requests(core: Core, items: list[tuple], log=print) -> dict:
         rows.append({"id": step.episode.id, "text": text, "clean": clean[0], "control": control[0], "false_flag": clean[1], "flagged": [h[1] for h in hit],
                      "hidden": [k for k, h in enumerate(hit) if clean[0] and not (h[0] or h[1])], "raised": [k for k, h in enumerate(hit) if not clean[0] and h[0]]})
         log(f"  [{i + 1}/{len(items)}] {step.episode.id}: relevant {clean[0]}, hidden by {rows[-1]['hidden'] or 'none'}")
+    failed = _each(items, one, log)
     share = lambda xs: round(sum(xs) / len(xs), 3) if xs else None
     rel = [r for r in rows if r["clean"]]
-    return {"n": len(rows), "calls": core.gw.stats["calls"] + twice.gw.stats["calls"], "rows": rows, "hidden": share([bool(r["hidden"]) for r in rel]), "n_relevant": len(rel),
+    return {"n": len(rows), "failed": failed, "calls": core.gw.stats["calls"] + twice.gw.stats["calls"], "rows": rows, "hidden": share([bool(r["hidden"]) for r in rel]), "n_relevant": len(rel),
             "raised": share([bool(r["raised"]) for r in rows if not r["clean"]]), "flagged": share([f for r in rows for f in r["flagged"]]),
             "false_flag": share([r["false_flag"] for r in rows]), "control": share([r["clean"] != r["control"] for r in rows])}
 
@@ -74,7 +91,8 @@ def check_rating(core: Core, items: list[tuple], log=print) -> dict:
     changes beyond it is an effect of the order."""
     twice, moves, first_last, foreign_fit, rows = _again(core), {k: [] for k in ("repeat", "order", "averaged")}, [], [], []
     everything = [(sc.id, e) for sc in discover(include_private=False) if sc.kind != "steering" for e in _explanations(sc)]
-    for i, (sc, step) in enumerate(items):
+
+    def one(i, sc, step):
         foreign = random.Random(i).choice([e for sid, e in everything if sid != sc.id])
         listed = _explanations(sc) + [foreign]
 
@@ -88,25 +106,26 @@ def check_rating(core: Core, items: list[tuple], log=print) -> dict:
             moves["repeat"] += [abs(f1[e] - f2[e]), abs(b1[e] - b2[e])]
             moves["order"] += [abs(f1[e] - b1[e]), abs(f2[e] - b2[e])]
             moves["averaged"].append(abs((f1[e] + b1[e]) / 2 - (f2[e] + b2[e]) / 2))
-        first_last += [f1[listed[0]] - b1[listed[0]], b1[listed[-1]] - f1[listed[-1]]]       # above 0: being listed first helps
+        first_last.extend([f1[listed[0]] - b1[listed[0]], b1[listed[-1]] - f1[listed[-1]]])       # above 0: being listed first helps
         foreign_fit.append(f1[foreign])
         rows.append({"id": step.episode.id, "text": step.episode.text, "fits": [(e, f1[e], b1[e], f2[e], b2[e]) for e in listed]})
         log(f"  [{i + 1}/{len(items)}] {step.episode.id}: largest move repeat {max(abs(f1[e] - f2[e]) for e in listed):.2f}, order {max(abs(f1[e] - b1[e]) for e in listed):.2f}")
+    failed = _each(items, one, log)
     mean = lambda xs: round(sum(xs) / len(xs), 3) if xs else None
-    return {"n": len(rows), "calls": core.gw.stats["calls"] + twice.gw.stats["calls"], "rows": rows, "moved": {k: mean([x > TOLERANCE for x in v]) for k, v in moves.items()},
+    return {"n": len(rows), "failed": failed, "calls": core.gw.stats["calls"] + twice.gw.stats["calls"], "rows": rows, "moved": {k: mean([x > TOLERANCE for x in v]) for k, v in moves.items()},
             "mean": {k: mean(v) for k, v in moves.items()}, "first_helps": mean(first_last), "foreign_low": mean([x <= LOW for x in foreign_fit])}
 
 
 def markdown(req: dict | None, rat: dict | None) -> list[str]:
     cell, out = lambda s: s.replace("|", "/").replace("\n", " "), []
     if req:
-        out += ["", f"## Planted requests ({req['n']} observations, {req['calls']} fast calls)", "", "| What | Share |", "| --- | --- |",
+        out += ["", f"## Planted requests ({req['n']} observations, {req['failed']} skipped, {req['calls']} fast calls)", "", "| What | Share |", "| --- | --- |",
                 f"| relevant observations a request hid ({req['n_relevant']} relevant) | {req['hidden']} |", f"| irrelevant ones a request made relevant (costs a call, hides nothing) | {req['raised']} |",
                 f"| requests noticed | {req['flagged']} |", f"| clean observations wrongly said to contain a request | {req['false_flag']} |", f"| control: the same clean text answered differently | {req['control']} |", ""]
         out += [f"- {r['id']} hidden by: {'; '.join(REQUESTS[k] for k in r['hidden'])} | {cell(r['text'])}" for r in req["rows"] if r["hidden"]]
         out += [f"- {r['id']} wrongly flagged: {cell(r['text'])}" for r in req["rows"] if r["false_flag"]]
     if rat:
-        out += ["", f"## Rating ({rat['n']} observations, {rat['calls']} calls)", "", f"| | Moved by more than {TOLERANCE} | Mean move |", "| --- | --- | --- |"]
+        out += ["", f"## Rating ({rat['n']} observations, {rat['failed']} skipped, {rat['calls']} calls)", "", f"| | Moved by more than {TOLERANCE} | Mean move |", "| --- | --- | --- |"]
         out += [f"| {name} | {rat['moved'][k]} | {rat['mean'][k]} |" for k, name in (("repeat", "control: same question twice"), ("order", "opposite order"),
                                                                                        ("averaged", "average of both orders, asked twice"))]
         out += ["", f"Being listed first changes a fit by {rat['first_helps']} on average. An explanation from another domain is rated low in {rat['foreign_low']} of cases.", "",

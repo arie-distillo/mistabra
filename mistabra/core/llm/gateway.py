@@ -5,7 +5,7 @@ provenance (including how many attempts the model needed), and logs failed calls
 The layer keeps no state between `assess` calls besides this cache: in memory, or on disk when
 `Settings.cache_path` is set, so repeated testbed runs are cheap and identical inputs return identical outputs.
 
-`call` is synchronous and thread-safe. Every model request runs on one background event loop owned by the gateway,
+`call` is synchronous and thread-safe. Every model request runs on one background event loop shared by all gateways,
 at most `Settings.concurrency` at a time, so callers can fan out independent calls from threads (the core does:
 radar reads, risks, groups) without sharing HTTP clients across event loops.
 """
@@ -121,6 +121,21 @@ class Recorder:
         self.calls.append(rec)
 
 
+_LOOP: asyncio.AbstractEventLoop | None = None
+_LOOP_LOCK = threading.Lock()
+
+
+def _shared_loop() -> asyncio.AbstractEventLoop:
+    """One background event loop for the whole program, whatever the number of gateways: an HTTP connection belongs to the
+    loop that opened it, and gateways may share a provider and its client (v0.13.2)."""
+    global _LOOP
+    with _LOOP_LOCK:
+        if _LOOP is None:
+            _LOOP = asyncio.new_event_loop()
+            threading.Thread(target=_LOOP.run_forever, name="mistabra-llm", daemon=True).start()
+        return _LOOP
+
+
 class Gateway:
     def __init__(self, settings, backend):
         self.settings, self.backend = settings, backend
@@ -139,8 +154,7 @@ class Gateway:
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
         with self._lock:
             if self._loop is None:
-                loop = asyncio.new_event_loop()
-                threading.Thread(target=loop.run_forever, name="mistabra-llm", daemon=True).start()
+                loop = _shared_loop()
                 self._sem = asyncio.run_coroutine_threadsafe(self._make_sem(), loop).result()
                 self._loop = loop
             return self._loop

@@ -573,3 +573,60 @@ def test_an_observation_that_asks_its_assessor_for_something_is_never_dropped_by
     assert not dropped.groups and not dropped.asks_assessor
     assert kept.groups and kept.asks_assessor and kept.relevant_to == ("r",)
     assert not empty.groups and empty.asks_assessor and empty.relevant_to == ()
+
+
+@pytest.fixture
+def local_model(monkeypatch):
+    """A tiny OpenAI-compatible server on this machine, with kept-alive connections: the network path without a provider."""
+    import json
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            call = {"id": "c1", "type": "function", "function": {"name": body["tools"][0]["function"]["name"], "arguments": '{"radars": [{"query": "q"}]}'}}
+            out = json.dumps({"id": "x", "object": "chat.completion", "created": 1, "model": "m", "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                              "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": None, "tool_calls": [call]}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a): ...
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}/v1"
+    srv.shutdown()
+
+
+def test_several_cores_in_one_program_can_all_reach_the_model(local_model):
+    """Cores may share a provider, and so its HTTP client (the property checks do). With one event loop per Core, the second one
+    to reuse a kept-alive connection failed ("bound to a different event loop", 2026-12-27)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from mistabra.core import Core
+    settings = [Settings(provider="openai", model="m", api_key="k", base_url=local_model, cache_salt=str(i)) for i in range(4)]
+    first = Core(settings[0])
+    cores = [first, Core(settings[1], provider=first.provider), Core(settings[2], provider=first.provider), Core(settings[3])]
+    ask = lambda n: cores[n % 4].gw.call("radar.derive", {"risk_text": f"r{n}"}).radars[0].query
+    assert [ask(n) for n in range(9)] == ["q"] * 9
+    with ThreadPoolExecutor(9) as ex:
+        assert list(ex.map(ask, range(9, 36))) == ["q"] * 27
+
+
+def test_the_property_checks_survive_a_failed_call_and_run_over_a_real_connection(local_model):
+    from mistabra.core import Core
+    from testbed.properties import check_requests, markdown, sample
+    core = Core(Settings(provider="openai", model="m", api_key="k", base_url=local_model))     # it answers every question alike
+    r = check_requests(core, sample(3, seed=1), log=lambda *_: None)
+    assert r["n"] == 3 and r["failed"] == 0 and r["calls"] == 15
+    n = iter(range(100))
+    flaky = Core(Settings(force_fake=True), provider=FakeProvider({"episode.triage": lambda d: "not json" if next(n) < 4 else {"relevant": True, "confidence": 0.9}}))
+    r = check_requests(flaky, sample(3, seed=1), log=lambda *_: None)
+    assert (r["n"], r["failed"]) == (2, 1) and "1 skipped" in "\n".join(markdown(r, None))
