@@ -310,7 +310,8 @@ the answer that raised or assessed a hypothesis also wrote its baselines, and ma
 `Assessment.new_baselines` returns the additions, to be kept whether or not a hypothesis was supported.
 
 Limits. The baselines are independent of the analyst's thinking and of the layer's own hypotheses, not of the model: they share
-its blind spots. Which episodes count as relevant does depend a little on the hypotheses held. A baseline added later does not
+its blind spots. What the baselines say never depends on the hypotheses, but
+which observations they are asked to explain does: an episode often counts as relevant only because it touches a held hypothesis. A baseline added later does not
 change the scores of earlier episodes. And the comparison is made episode by episode: a hypothesis that explains five
 observations is not yet compared with the one baseline that explains most of the five.
 

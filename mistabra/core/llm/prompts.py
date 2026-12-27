@@ -351,7 +351,7 @@ PROMPTS: dict[str, Prompt] = {
         "whole range, including unconventional and indirect routes (equipment, suppliers, contractors, software and updates, "
         "insiders, paperwork, physical access), not only the obvious ones: the radars are what keeps the analysis from looking "
         "only where it already looks. Schema: {\"radars\":[{\"query\":str}]}", RadarsOut, "reasoning"),
-    "episode.triage": Prompt("episode.triage", "4", ANALYST,
+    "episode.triage": Prompt("episode.triage", "5", ANALYST,
         "Decide whether the episode bears on the risk, directly or through one of the hypotheses currently held about it. Judge it "
         "against the risk first, as if no hypothesis were held: the held hypotheses can make an episode relevant, never make it "
         "irrelevant, and an episode that points to a route none of them covers is exactly what must not be missed.\n"
@@ -364,21 +364,26 @@ PROMPTS: dict[str, Prompt] = {
         "analyst would want to look at. Be conservative otherwise: most episodes are not relevant to most risks. confidence 0-1.\n"
         "- If relevant, content: what in the episode connects it to the risk. " + CONTENT + " why: one sentence.\n"
         "- covered_by: the ids of listed baselines (everyday explanations already on file) that explain THIS episode specifically: the "
-        "same ordinary cause at work, not merely a compatible or similar one. If in doubt, leave it out. It never affects relevance.\n"
+        "same ordinary cause at work, accounting for every notable fact in it. If the episode adds a fact the baseline does not account "
+        "for, or the baseline is merely compatible or similar, leave it out; so too if in doubt. It never affects relevance.\n"
         "Schema: {\"relevant\":bool,\"confidence\":0-1,\"radar\":int|null,\"touches\":[str],\"covered_by\":[str],\"why\":str,\"content\":{...}|null}",
         TriageOut, "fast"),
-    "baselines.update": Prompt("baselines.update", "1", PLAIN,
+    "baselines.update": Prompt("baselines.update", "2", PLAIN,
         "You keep a short list of everyday explanations. `risk` is an outcome somebody watches for. `observations` are the reports so "
         "far that could matter to it; the last one (`new`) is not explained by any entry in `baselines`. Ask: what ordinary "
         "explanation of the new observation would mean that it does NOT lead to the risk? Add at most `max` entries, best first.\n"
         "Each entry:\n"
-        "- names ONE specific everyday cause or circumstance at work (a routine, a role, a schedule, a habit of the equipment, a "
+        "- names ONE cause, never alternatives ('X or Y'): a specific everyday cause or circumstance at work (a routine, a role, a schedule, a habit of the equipment, a "
         "usual quantity, a coincidence of two ordinary things), e.g. for 'the lift stopped twice on Monday morning': 'the weekly "
         "lift inspection takes place on Monday mornings';\n"
         "- if true, leaves nothing to worry about: it ends in an ordinary outcome, not in the risk. A fault or mistake that would "
         "itself bring the risk about is not an entry;\n"
-        "- explains why the thing observed happened or is harmless, not why somebody reported it, and does not merely restate it "
-        "('the service issued a forecast') or deny it ('the report is wrong', 'nothing will happen');\n"
+        "- would really produce what was observed, and agrees with every fact and figure in the observations: compare figures with "
+        "the limits the background gives, and never claim something was fine when a figure says otherwise;\n"
+        "- explains why the thing observed happened or is harmless, not why somebody reported it. It does not restate it ('the service "
+        "issued a forecast') or deny it ('nothing will happen', 'the report is wrong'): a mistake in the record, reading or sample is "
+        "an entry only when an observation gives a sign of one;\n"
+        "- keeps the reassurance out of the claim: how it ends belongs in ordinary_outcome;\n"
         "- where it honestly can, also explains earlier observations: one everyday cause behind several is worth more than one each. "
         "Never stretch it, and never write a catch-all ('normal operations', 'routine activity') that would fit anything;\n"
         "- names only particulars the observations or the background give, and says something no existing entry says. Entries marked "

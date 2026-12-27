@@ -532,8 +532,12 @@ def test_the_baselines_look_uses_no_hypothesis_and_reports_the_final_set():
     from mistabra.core import Core
     from testbed.baselines import develop
     from testbed.scenario import discover
-    core = Core(Settings(force_fake=True), provider=FakeProvider())
+    seen = []
+    fake = FakeProvider()
+    core = Core(Settings(force_fake=True), provider=FakeProvider({"baselines.update": lambda d: (seen.append(str(d)), fake._baselines_update(d))[1],
+                                                                  "episode.triage": {"relevant": True, "confidence": 0.9}}))
     sc = next(s for s in discover(include_private=False) if s.id == "miss_05")     # it has two stated hypotheses
     text = develop(core, sc, log=lambda *_: None)
     assert set(core.provider.calls) <= {"radar.derive", "episode.triage", "baselines.update"}
+    assert seen and not any(h.claim in x for h in sc.operational.hypotheses for x in seen)     # triage sees them, the update does not
     assert "Baselines at the end" in text and not any(h.claim in text for h in sc.operational.hypotheses)

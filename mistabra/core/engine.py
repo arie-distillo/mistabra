@@ -489,16 +489,18 @@ class Core:
             run.baselines[risk.id] = tuple(got[: self.settings.max_baselines])
         return run.baselines[risk.id]
 
-    def baseline_step(self, mission: MissionContext, op: OperationalContext, ep: Episode, risk: Risk) -> dict:
+    def baseline_step(self, mission: MissionContext, op: OperationalContext, ep: Episode, risk: Risk, *, pointed: bool = False) -> dict:
         """Triage and baselines update for one episode and risk, without an assessment: a cheap look at how a risk's baselines
-        develop (`python -m testbed.baselines`)."""
+        develop (`python -m testbed.baselines`). As in `assess`, triage sees the hypotheses held in `op` and the update does not.
+        `pointed`: the analyst named this risk, so the episode counts whatever triage says."""
         run = _Run()
         on_file = op.baselines_for(risk.id)
         tr = self.gw.call("episode.triage", {
-            "risk_text": risk.text, "episode": {"text": ep.text, "source": ep.source}, "held_hypotheses": [],
+            "risk_text": risk.text, "episode": {"text": ep.text, "source": ep.source}, "held_hypotheses": [{"id": h.id, "claim": h.claim, "status": h.status} for h in op.primaries(risk.id, include_rejected=True)],
             "radars": [{"index": i, "query": q} for i, q in enumerate(self._radar_queries(mission, op, risk, run))],
             "baselines": self._live_baselines(on_file)}, recorder=run.rec)
-        relevant, covered = tr.relevant and tr.confidence >= self.settings.relevance_threshold, self._covered(tr, on_file)
+        relevant = pointed or (tr.relevant and tr.confidence >= self.settings.relevance_threshold)
+        covered = self._covered(tr, on_file)
         added = self._update_baselines(mission, op, ep, risk, on_file, run) if relevant and not covered else ()
         return {"relevant": relevant, "covered_by": [i for i in tr.covered_by if covered and op.hypothesis(i)] if relevant else [], "added": added}
 

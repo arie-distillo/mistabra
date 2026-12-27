@@ -4,7 +4,8 @@
     python -m testbed.baselines --live --only cold_store         # at most two calls per observation, plus the radars once
 
 Per observation and risk: one triage call (fast model) and, only when no baseline on file explains it, one update
-(reasoning model). No hypothesis is involved at any point. Writes testbed/reports/<stamp>-baselines.md to read: is each
+(reasoning model). As in a full run, triage sees the hypotheses the scenario states and the update never does; those a full
+run would raise on the way are missing, so fewer observations count as relevant here. Writes testbed/reports/<stamp>-baselines.md to read: is each
 entry ONE specific everyday explanation that would mean the risk does not follow, or a restatement, a denial, a catch-all?
 """
 from __future__ import annotations
@@ -24,11 +25,12 @@ def develop(core: Core, sc, log=print) -> str:
     out = [f"## {sc.id}", ""]
     for risk in sc.mission.active_risks:
         hyps, obs, trs, outcome = [], [], [], {}
+        stated = sc.operational.primaries(risk.id)
         out += [f"Risk: {risk.text.strip()}", "", "| Observation | Relevant | Explained by | Added |", "| --- | --- | --- | --- |"]
         for step in sc.steps:
             ep = step.episode
-            op = OperationalContext(hypotheses=tuple(hyps), observations=tuple(obs), trajectories=tuple(trs))
-            r = core.baseline_step(sc.mission, op, ep, risk)
+            op = OperationalContext(hypotheses=(*stated, *hyps), observations=tuple(obs), trajectories=tuple(trs))
+            r = core.baseline_step(sc.mission, op, ep, risk, pointed=step.risk == risk.id)
             new = []
             for b in r["added"]:
                 h = Hypothesis(id=f"B{len(hyps) + 1}", risk_id=risk.id, claim=b.claim, author="system", role="baseline", status="proposed")
