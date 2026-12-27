@@ -138,6 +138,8 @@ def from_ach(path: Path) -> Scenario:
 
 # ---------------------------------------------------------------- phase-1 cases
 def from_phase1(path: Path) -> list[Scenario]:
+    """Each case states its risk as the outcome event itself. The generic sentence, kept for private files without one, is about the
+    investigation: under it, naming the real cause looks like a reassuring explanation."""
     out = []
     for c in yaml.safe_load(path.read_text(encoding="utf-8")):
         cid, domain = c["id"], c.get("domain", "")
@@ -146,7 +148,7 @@ def from_phase1(path: Path) -> list[Scenario]:
         roles = {f"{cid}-{p['id']}": p.get("role") for p in dps}
         gt = c.get("ground_truth", {})
         if c["capability"] == "conjunction_refutation":
-            risk = Risk(id="r1", text=f"The {domain.replace('_', ' ')} incident is misattributed and its real cause stays unaddressed.")
+            risk = Risk(id="r1", text=c.get("risk") or f"The {domain.replace('_', ' ')} incident is misattributed and its real cause stays unaddressed.")
             h = Hypothesis(id="H1", risk_id="r1", claim=c["hypothesis"], author="analyst", status="open")
             steps = [Step(episode=e, hypothesis="H1", label=e.id, expect={"role": roles[e.id]}) for e in eps]
             refuting = [f"{cid}-{x}" for s in gt.get("refuting_sets", []) for x in s]
@@ -155,7 +157,6 @@ def from_phase1(path: Path) -> list[Scenario]:
                                 steps=steps, final={"refuted": not c.get("control", False), "refuting": refuting},
                                 note="Data points in order under the stated hypothesis (pattern 3)."))
         else:
-            # a case may state its risk as the outcome event itself; the generic sentence is about the investigation, not an outcome
             risk = Risk(id="r1", text=c.get("risk") or f"A {domain.replace('_', ' ')} failure recurs because its real cause is not identified.")
             hyps = tuple(Hypothesis(id=f"G{i + 1}", risk_id="r1", claim=g, author="analyst", status="open")
                          for i, g in enumerate(c.get("given_hypotheses", [])))

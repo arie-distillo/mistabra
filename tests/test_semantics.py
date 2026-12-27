@@ -1,9 +1,15 @@
 """Semantics (spec v3 §5): scope, detail, reuse and rejection, score in isolation, standing, provenance, statelessness."""
 import pytest
 
-from mistabra.core import Hypothesis, Observation, OperationalContext, SignalDraft, StoredTrajectory, TrajectoryInput
+from mistabra.core import Hypothesis, MissionContext, Observation, OperationalContext, Risk, SignalDraft, StoredTrajectory, TrajectoryInput
 from mistabra.core.scoring import noisy_or, score_from
 from tests.conftest import HOODED, HOUSE, ep, make_core, traj
+
+
+def _rate(other=0.0, **fits):
+    """Ratings by the wording of the explanation: the rater is not told which one is a hypothesis."""
+    return lambda d: {"ratings": [{"id": e["id"], "shown": "x", "assumed": "y", "fit": next((f for k, f in fits.items() if k in e["explanation"].lower()), other)}
+                                  for e in d["explanations"]]}
 
 
 # ---------------------------------------------------------------- scope and detail
@@ -371,8 +377,8 @@ def test_a_stored_refinement_counts_its_parents_evidence(mission, op):
 def test_margin_score_applies_only_to_a_hypothesis_written_from_this_episode(mission, op):
     from mistabra.core.scoring import score_from, score_margin
     assert score_margin(0.6, 0.45, 1.0, 1.0) < score_from(0.6, 0.85, 0.45, 1.0, 1.0)
-    new = {"episode.assess": {"new": [{"claim": "A new tailored claim about Elm Street", "fit": 0.9, "reach": 0.4}]}, "baselines.rate": {"ratings": [{"baseline_id": "b1", "fit": 0.5}]}}
-    held = {"episode.assess": {"stored": [{"hypothesis_id": "H_elm", "stance": "supports", "confidence": 0.9, "fit": 0.9, "reach": 0.4}]}, "baselines.rate": {"ratings": [{"baseline_id": "b1", "fit": 0.5}]}}
+    new = {"episode.assess": {"new": [{"claim": "A new tailored claim about Elm Street", "fit": 0.9, "reach": 0.4}]}, "explanations.rate": _rate(tailored=0.9, homes=0.9, property=0.5)}
+    held = {"episode.assess": {"stored": [{"hypothesis_id": "H_elm", "stance": "supports", "confidence": 0.9, "fit": 0.9, "reach": 0.4}]}, "explanations.rate": _rate(tailored=0.9, homes=0.9, property=0.5)}
     a_fit = make_core(new).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0].target.score
     a_mar = make_core(new, new_hypothesis_score="margin").assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0].target.score
     h_fit = make_core(held).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0].target.score
@@ -441,6 +447,7 @@ def test_facts_under_different_hypotheses_are_joined_into_one_mechanism(mission,
             return {"given": {"stance": "supports", "fit": 0.7, "reach": 0.4, "rationale": "the same night route"}}
         return {"stored": [{"hypothesis_id": "N_car", "stance": "supports", "confidence": 0.9, "fit": 0.5, "reach": 0.3}]}
     over = {"episode.assess": assess,
+            "explanations.rate": _rate(other=0.2, crew=0.7),
             "hypothesis.join": lambda d: (asked.append(d), {"claim": "A crew drives to Elm Street at night and enters the centre "
                                                                      "by a side door it props open", "facts": [0, 1, 2], "why": "one route"})[1]}
     a = make_core(over).assess(mission, _two_mechanisms(op), TrajectoryInput(episode=ep(HOODED, eid="e3")))
@@ -639,33 +646,27 @@ def test_no_update_when_a_baseline_on_file_explains_the_episode(mission, op):
     assert core.provider.calls.count("baselines.update") == 1
 
 
-def _rate(**fits):
-    """Ratings by the wording of the explanation, since the rater is given neutral ids."""
-    return lambda d: {"ratings": [{"baseline_id": e["id"], "shown": "x", "assumed": "y", "fit": next((f for k, f in fits.items() if k in e["claim"]), 0.0)}
-                                  for e in d["explanations"]]}
-
-
 def test_every_hypothesis_of_a_risk_meets_the_same_baselines(mission):
-    over = {"episode.triage": UNCOVERED, "baselines.update": CAUSES, "baselines.rate": _rate(surveyor=0.4),
+    over = {"episode.triage": UNCOVERED, "baselines.update": CAUSES, "explanations.rate": _rate(surveyor=0.4),
             "episode.assess": {"new": [{"claim": "one", "fit": 0.6, "reach": 0.3}, {"claim": "two", "fit": 0.5, "reach": 0.3}]}}
     core = make_core(over)
     a = core.assess(mission, OperationalContext(), TrajectoryInput(episode=ep(HOUSE), risk="attack"))
-    assert [(g.baselines[0].hypothesis.claim, g.baselines[0].fit, g.baselines[0].ordinary_outcome) for g in a.groups] == \
-        [("a surveyor takes photos for a listing", 0.4, "a listing")] * 2
-    assert core.provider.calls.count("baselines.rate") == 1 and "Shown: x. Assumed: y." == a.groups[0].baselines[0].rationale
+    assert [[(b.hypothesis.claim, b.fit, b.ordinary_outcome) for b in g.baselines if "surveyor" in b.hypothesis.claim] for g in a.groups] == \
+        [[("a surveyor takes photos for a listing", 0.4, "a listing")]] * 2
+    assert core.provider.calls.count("explanations.rate") == 1 and a.groups[0].baselines[0].rationale == "Shown: x. Assumed: y."
 
 
-def test_hypotheses_and_baselines_are_judged_without_sight_of_each_other(mission, op):
+def test_the_assessment_sees_no_baseline_and_the_rater_no_labels(mission, op):
     import json
     assess, rate = [], []
     fake = make_core().provider
     over = {"baselines.update": CAUSES, "episode.triage": UNCOVERED,
             "episode.assess": lambda d: (assess.append(json.dumps(d)), fake._episode_assess(d))[1],
-            "baselines.rate": lambda d: (rate.append(json.dumps(d)), _rate(surveyor=0.4)(d))[1]}
+            "explanations.rate": lambda d: (rate.append(json.dumps(d)), _rate(surveyor=0.4)(d))[1]}
     make_core(over).assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack", signal=SignalDraft(note="REMARK-X"), reason="REASON-Y"))
     assert assess and rate
     assert not any(c in x for x in assess for c in ("surveyor", "property interest"))
-    assert not any(h.claim in x for x in rate for h in op.hypotheses if h.role == "primary")
+    assert all(set(e) == {"id", "explanation"} for x in rate for e in json.loads(x)["explanations"])
     assert not any(w in x for x in rate for w in ("REMARK-X", "REASON-Y", "new1", "B_listing", mission.risk("attack").text))
 
 
@@ -673,35 +674,93 @@ def test_no_baseline_work_without_a_supported_hypothesis(mission, op):
     core = make_core({"episode.triage": UNCOVERED, "episode.assess": {"stored": [
         {"hypothesis_id": "H_elm", "stance": "weakens", "confidence": 0.9, "fit": 0.1}]}})
     a = core.assess(mission, op, TrajectoryInput(episode=ep(HOUSE), risk="attack"))
-    assert not {"baselines.update", "baselines.rate"} & set(core.provider.calls) and a.relevant_to == ("attack",)
+    assert not {"baselines.update", "explanations.rate"} & set(core.provider.calls) and a.relevant_to == ("attack",)
 
 
 def _elm(rate):
-    return {"episode.triage": UNCOVERED, "baselines.update": CAUSES, "baselines.rate": rate, "episode.assess": {"stored": [
+    return {"episode.triage": UNCOVERED, "baselines.update": CAUSES, "explanations.rate": rate, "episode.assess": {"stored": [
         {"hypothesis_id": "H_elm", "stance": "supports", "confidence": 0.9, "fit": 0.6, "reach": 0.3}]}}
 
 
 def test_a_hypothesis_is_never_weighed_against_itself_and_gains_nothing_when_alone(mission, op):
     bare = op.model_copy(update={"hypotheses": tuple(h for h in op.hypotheses if h.id != "B_listing")})
     itself = {"baselines": [CAUSES["baselines"][1]]}
-    alone = make_core({**_elm(_rate(hostile=0.6)), "baselines.update": itself}).assess(mission, bare, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
-    tie = make_core(_elm(_rate(surveyor=0.6))).assess(mission, bare, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
+    alone = make_core({**_elm(_rate(other=0.6)), "baselines.update": itself}).assess(mission, bare, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
+    tie = make_core(_elm(_rate(other=0.6))).assess(mission, bare, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
     assert alone.baselines == () and alone.target.score == tie.target.score > 0
 
 
 def test_a_rejected_baseline_is_not_weighed_and_the_update_is_told(mission, op):
     seen = []
     gone = op.model_copy(update={"hypotheses": tuple(h.model_copy(update={"status": "rejected"}) if h.id == "B_listing" else h for h in op.hypotheses)})
-    over = {**_elm(_rate(property=0.9, surveyor=0.2)), "baselines.update": lambda d: (seen.append(d), CAUSES)[1]}
+    over = {**_elm(_rate(property=0.9, homes=0.6, surveyor=0.2)), "baselines.update": lambda d: (seen.append(d), {"baselines": CAUSES["baselines"][:1]})[1]}
     g = make_core(over).assess(mission, gone, TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
     assert max(b.fit for b in g.baselines) == 0.2 and seen[0]["baselines"][0]["rejected"]
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_the_guarantees_hold_for_any_content(seed):
+    """Random risks, hypotheses, baselines, wordings and model answers: what the code guarantees may not depend on the case."""
+    import json
+    import random
+    rnd = random.Random(seed)
+    words = ["pump", "invoice", "ward", "server", "שער", "crop", "vote", "engine", "naïve", "bridge", "\"quoted\"", "fever", "契約", "ship"]
+    n = iter(range(10_000))
+    say = lambda tag: f"{tag}{next(n)}x " + " ".join(rnd.choices(words, k=rnd.randint(1, 9)))
+    mission = MissionContext(version="r", documents=(), risks=tuple(Risk(id=f"r{i}", text=say("risk")) for i in range(rnd.randint(1, 3))))
+    hyps = [Hypothesis(id=f"H{i}", risk_id=rnd.choice(mission.risks).id, claim=say("hyp"), status=rnd.choice(["open", "proposed", "rejected"]))
+            for i in range(rnd.randint(0, 6))]
+    bases = [Hypothesis(id=f"B{i}", risk_id=rnd.choice(mission.risks).id, claim=say("base"), role="baseline", author="system",
+                        status=rnd.choice(["proposed", "proposed", "rejected"])) for i in range(rnd.randint(0, 14))]
+    obs = [Observation(risk_id=rnd.choice(mission.risks).id, episode_id=f"o{i}", text=say("obs")) for i in range(rnd.randint(0, 15))]
+    seen = {k: [] for k in ("baselines.update", "episode.assess", "explanations.rate")}
+
+    def log(task, fn):
+        return lambda d: (seen[task].append(d), fn(d))[1]
+    fit = lambda: round(rnd.random(), 2)
+    sup = lambda **k: {"fit": max(0.01, fit()), "reach": fit(), "rationale": "a reasoning long enough", **k}
+    over = {"episode.triage": lambda d: {"relevant": rnd.random() < 0.8, "confidence": 0.9, "covered_by": rnd.sample([b["id"] for b in d["baselines"]], min(1, len(d["baselines"]))) if rnd.random() < 0.4 else []},
+            "baselines.update": log("baselines.update", lambda d: {"baselines": [{"claim": say("base")} for _ in range(rnd.randint(0, 4))]}),
+            "episode.assess": log("episode.assess", lambda d: {"stored": [sup(hypothesis_id=h["id"], confidence=0.9, stance="supports") if rnd.random() < 0.6 else
+                                  {"hypothesis_id": h["id"], "confidence": 0.9, "stance": "unrelated", "rationale": "nothing to do with it"} for h in d["held_hypotheses"]],
+                                  "new": [sup(claim=say("hyp")) for _ in range(rnd.randint(0, 2))]}),
+            "explanations.rate": log("explanations.rate", lambda d: {"ratings": [{"id": e["id"], "fit": round(len(e["explanation"]) % 11 / 10, 2)} for e in d["explanations"]
+                                     if rnd.random() < 0.95 or e is d["explanations"][0]]})}
+    core = make_core()
+    core.provider.overrides = over
+    remark, reason = say("remark"), say("reason")
+    given = {"signal": SignalDraft(note=remark), "reason": reason} if rnd.random() < 0.5 else {}
+    a = core.assess(mission, OperationalContext(hypotheses=tuple(hyps + bases), observations=tuple(obs)), TrajectoryInput(episode=ep(say("text")), **given))
+    dump = lambda task: json.dumps(seen[task], ensure_ascii=False)
+    assert "hyp" not in dump("baselines.update") and "remark" not in dump("baselines.update") + dump("explanations.rate")
+    assert "reason" not in dump("baselines.update") + dump("explanations.rate") and '"base' not in dump("episode.assess").replace('"baseline', "")
+    assert all(set(e) == {"id", "explanation"} for d in seen["explanations.rate"] for e in d["explanations"])
+    dead = {b.id for b in bases if b.status == "rejected"}
+    for d in seen["baselines.update"]:      # only the risk's own observations and baselines
+        rid = next(r.id for r in mission.risks if r.text == d["risk"])
+        assert {o["text"] for o in d["observations"][:-1]} <= {o.text for o in obs if o.risk_id == rid} and len(d["observations"]) <= 13
+    for rid in {g.target.risk.risk_id for g in a.groups}:
+        mine = [g for g in a.groups if g.target.risk.risk_id == rid and g.target.stance == "supports"]
+        assert len({tuple((b.hypothesis.claim, b.fit) for b in g.baselines) for g in mine}) <= 1      # all meet the same ratings
+        for g in mine:
+            assert g.target.rationale and 0 <= g.target.score <= 1
+            assert not {b.hypothesis.id for b in g.baselines} & dead and all(b.risk.risk_id == rid for b in g.baselines)
+
+
+def test_a_score_rises_with_its_own_fit_and_falls_with_the_baselines():
+    grid = [x / 20 for x in range(21)]
+    for reach in (0.0, 0.3, 1.0):
+        for spec in (0.0, 1.0):
+            s = lambda f, b: score_from(reach, f, f - b, spec, 0.7)
+            assert all(s(f2, b) >= s(f1, b) - 1e-9 for b in grid for f1, f2 in zip(grid, grid[1:]))
+            assert all(s(f, b2) <= s(f, b1) + 1e-9 for f in grid for b1, b2 in zip(grid, grid[1:]))
 
 
 def test_an_episode_with_no_baseline_at_all_is_still_assessed(mission):
     core = make_core({"episode.triage": UNCOVERED, "baselines.update": {"baselines": []},
                       "episode.assess": {"new": [{"claim": "one", "fit": 0.6, "reach": 0.3}]}})
     g = core.assess(mission, OperationalContext(), TrajectoryInput(episode=ep(HOUSE), risk="attack")).groups[0]
-    assert g.baselines == () and g.target.score > 0 and "baselines.rate" not in core.provider.calls
+    assert g.baselines == () and g.target.score > 0 and "explanations.rate" not in core.provider.calls
 
 
 def test_baselines_that_explain_most_episodes_are_offered_first(op):

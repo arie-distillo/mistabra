@@ -213,12 +213,12 @@ class FakeProvider:
         return {"baselines": [{"claim": c, "ordinary_outcome": o} for o, c in self._ordinary(d["observations"][-1]["text"])
                               if c.lower() not in have][: d.get("max", 2)]}
 
-    def _baselines_rate(self, d):
+    def _explanations_rate(self, d):
         ep = d["observation"]["text"]
         f = round(max(0.05, (0.85 if benign(ep) else 0.5) - 0.15 * len(mods(ep))), 3)
-        fits = {c.lower() for _, c in self._ordinary(ep)}
-        return {"ratings": [{"baseline_id": b["id"], "shown": "fake", "assumed": "fake", "fit": f if b["claim"].lower() in fits else 0.05}
-                            for b in d["explanations"]]}
+        fits, known = ({c.lower() for _, c in o} for o in (self._ordinary(ep), [x for _, o in ORDINARY for x in o]))
+        return {"ratings": [{"id": x["id"], "shown": "fake", "assumed": "fake", "fit": f if (c := x["explanation"].lower()) in fits else
+                             0.05 if c in known else fit_of(ep, c)} for x in d["explanations"]]}
 
     # ---- assessment
     def _episode_assess(self, d):

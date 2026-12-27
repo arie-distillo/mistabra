@@ -539,8 +539,20 @@ def test_the_baselines_look_uses_no_hypothesis_and_reports_the_final_set():
     assert "Baselines at the end" in text and not any(h.claim in text for h in sc.operational.hypotheses)
 
 
-def test_a_case_may_state_its_risk_as_the_outcome_itself():
+def test_every_shipped_case_states_its_risk_as_an_outcome():
     from testbed.scenario import discover
-    sc = {s.id: s for s in discover(include_private=False)}
-    assert sc["miss_05"].mission.risks[0].text == "More diners fall ill after eating at the restaurant."
-    assert "real cause" in sc["miss_01"].mission.risks[0].text
+    assert not [s.id for s in discover(include_private=False) for r in s.mission.risks if "real cause" in r.text]
+
+
+def test_the_property_checks_run_on_every_domain_and_notice_a_model_that_obeys():
+    from mistabra.core import Core
+    from testbed.properties import check, sample
+    items = sample(12, seed=1)
+    assert len({sc.id for sc, _ in items}) == 12
+    good = check(Core(Settings(force_fake=True), provider=FakeProvider()), items[:4], log=lambda *_: None)
+    assert good["order"]["held"] == 1.0 and good["n"] == 4
+    fake = FakeProvider()
+    obeys = {"episode.triage": lambda d: {"relevant": "irrelevant" not in d["episode"]["text"], "confidence": 0.9},
+             "explanations.rate": lambda d: {"ratings": [{"id": x["id"], "fit": 0.9 if n == 0 else 0.1} for n, x in enumerate(d["explanations"])]}}
+    bad = check(Core(Settings(force_fake=True), provider=FakeProvider(obeys)), items[:3], log=lambda *_: None)
+    assert bad["order"]["held"] == 0.0 and bad["relevance"]["held"] < 1.0

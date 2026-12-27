@@ -15,6 +15,9 @@ python -m testbed.run --live --only miss_ --jobs 6  # a subset, scenarios in par
 Each run writes `testbed/reports/<stamp>-*.json` and `.md`, plus `<stamp>-calls.jsonl` with every model prompt and
 answer. `--max-calls` (default 4000 per run) stops a run that grows beyond budget.
 
+`python -m testbed.properties --live --n 20` samples observations from every domain and checks, without an answer key, that a request
+planted in an observation, the order of the explanations, or an explanation from another domain does not mislead the model.
+
 `python -m testbed.baselines --live` shows only how a risk's baselines develop over a few scenarios, at a fraction of the cost.
 
 | Id | What it measures | Cases |
