@@ -2,47 +2,53 @@
 
 <p align="center"><b>Analyst co-pilot turning intuition into reasoning.</b></p>
 
-Experienced analysts know more than they can tell: their tacit knowledge flags an observation as significant long
-before they can explain why. Mistabra treats that intuition as a first-class input. It builds the reasoning behind
-it, and keeps testing it, alongside alternative hypotheses, against every new observation.
+Mistabra helps analysts turn scattered observations into well-founded hypotheses. A hypothesis may start from the
+evidence or from an analyst's intuition that can't yet be explained. Either way, Mistabra builds the reasoning,
+assesses it alongside baseline hypotheses, and keeps reassessing as new observations arrive.
 
 > **Research preview (0.x).** The API may still change. The method is measured on synthetic cases only, not yet on
 > real analyst work; see [Results](#results) and [Limitations](#limitations).
 
 ## How it works: who does what
 
-![How it works: observation sources feed Mistabra, which builds trajectories tested against baselines, turns the analyst's intuitions (Lambda signals and Lambda hypotheses) into reasoning; the analyst sends the mission, intuitions and decisions](docs/assets/how-it-works.png)
+![How it works: observation sources feed Mistabra, which builds trajectories assessed alongside baseline hypotheses, turns the analyst's intuitions (Lambda signals and Lambda hypotheses) into reasoning; the analyst sends the mission, intuitions and decisions](docs/assets/how-it-works.png)
 
 | | The analyst | Mistabra |
 | --- | --- | --- |
 | **Set up** | describes the mission: goals, documents, risks | works out what to watch for under each risk |
-| **Observations arrive** | reviews them and raises an intuition: "this matters for H", or "this detail is a signal" | assesses each observation against all hypotheses; for an intuition, articulates the reasoning behind it |
+| **Observations arrive** | reviews them; adds a hypothesis or links an observation to one, with a reason or as an intuition | assesses each observation against all hypotheses, with its reasoning; for an intuition, works out the reasoning behind it |
 | **Over time** | adds or drops hypotheses | combines weak signals, weakens contradicted hypotheses, proposes new ones, re-reads earlier observations against them |
 | **Decide** | confirms or rejects, and says why | records who, when and why, alongside what it said at the time |
 
 Mistabra proposes; the analyst decides.
 
-## Two key ideas
+## Three key ideas
 
-**Intuition is an input.** The analyst does not need to justify an intuition before submitting it. What they raise
-without a reason is marked **Lambda**, and Mistabra writes the reasoning for it:
+**Weak signals count together.** Most observations mean nothing, and the few that matter often look unremarkable on
+their own. Mistabra keeps weak signals, combines those that point to the same hypothesis, and looks for one mechanism
+behind signals filed under different hypotheses. When a new hypothesis appears, it re-reads earlier observations
+against it.
 
-- *"This observation matters for hypothesis H, I can't say why."* A **Lambda signal**: Mistabra articulates the signal
-  that connects them, and how strongly.
-- *"This detail is a signal, I don't know of what."* Also a **Lambda signal**: Mistabra proposes the hypothesis behind it,
-  when no existing one fits.
-- *"I suspect X."* A **Lambda hypothesis**: Mistabra re-reads earlier observations for it and weighs each against the
-  ordinary explanations.
+**Every hypothesis is assessed alongside baseline hypotheses, and Mistabra writes them itself.** Weighing competing
+hypotheses is established practice, but the analyst usually chooses which alternatives to list, and the ones we don't
+think of are the ones that trap us. For every hypothesis an observation supports, Mistabra adds baseline hypotheses:
+everyday causes that could account for the same observation. A signal scores by how well the hypothesis fits the
+observation: higher when it fits better than its baselines, lower when a baseline fits better. The baselines and their
+fit are always shown, so the analyst sees what else could be true.
 
-The mark stays as the reasoning grows, so a reader can always tell an analyst's hunch from what Mistabra found on its
-own. What Mistabra raises itself — a new hypothesis, a baseline — always comes with its reasoning and is never Lambda;
-nor is anything the analyst gives with a `reason`.
+**A hypothesis may start from evidence or from intuition.** Mistabra proposes hypotheses from the observations, with
+its reasoning, and the analyst can add their own with a `reason`. But experienced analysts often know more than they
+can tell, so an intuition is welcome before it can be explained. What the analyst raises without a reason is marked
+**Lambda**, and Mistabra works out the reasoning:
 
-**Every hypothesis must beat its baselines, and Mistabra writes them itself.** Weighing competing hypotheses is
-established practice, but the analyst usually chooses which alternatives to list, and the ones we don't think of are
-the ones that trap us. Mistabra creates the ordinary explanation of the same facts for every hypothesis an
-observation supports, and a signal counts only by how much better it fits. This is what keeps the first idea honest:
-reasoning built for an intuition without a challenge would only make confirmation bias more convincing.
+- *"This observation matters for hypothesis H, I can't say why."* A **Lambda signal**: Mistabra articulates what
+  connects them, and how strongly.
+- *"I suspect X, I can't say why."* A **Lambda hypothesis**: Mistabra re-reads earlier observations against it and
+  assesses it like any other hypothesis.
+
+The mark stays as the reasoning grows, so a reader can always tell where a hypothesis or a signal came from. What
+Mistabra raises itself always comes with its reasoning and is never Lambda. Wherever a hypothesis starts, it is assessed
+the same way.
 
 ## Terms
 
@@ -51,18 +57,18 @@ reasoning built for an intuition without a challenge would only make confirmatio
 | Observation | one incoming piece of information (`Episode` in the code) |
 | Risk | the outcome to prevent or detect |
 | Hypothesis | a possible explanation that leads toward a risk |
-| Signal | what in an observation bears on a hypothesis |
-| Baseline | the ordinary explanation of the same facts |
+| Signal | what in an observation links it to a hypothesis |
+| Baseline hypothesis (baseline) | an everyday cause that could account for the same observation |
 | Trajectory | observation → signal → hypothesis → risk, with its reasoning and a score |
 
 ## Why Mistabra
 
 | | Chat assistant | ACH tools | Alerting rules | **Mistabra** |
 | --- | --- | --- | --- | --- |
-| Takes an analyst's unexplained intuition as input | ad hoc, if asked | no | no | **yes** |
-| Generates alternative explanations itself, every time | if asked | analyst lists them | no | **yes, always** |
 | Keeps weak signals and combines them | no | manual | thresholds | **yes** |
+| Writes baseline hypotheses itself, every time | if asked | analyst lists them | no | **yes, always** |
 | Looks beyond the hypotheses already held | no | no | fixed rules | **yes** |
+| Accepts an analyst's intuition before it can be explained | ad hoc, if asked | no | no | **yes** |
 | Records reasoning and decisions | no | partly | alert log | **yes** |
 
 ## Quickstart
@@ -88,7 +94,7 @@ got = case.ingest(Episode(id="e3", text="A new night cleaning crew started in Ma
                   hypothesis=h)
 g = got.assessment.groups[0]
 print(g.target.lambda_signal, g.target.signal, g.target.score)    # True (the analyst's intuition), the signal Mistabra wrote, its score
-print([b.hypothesis.claim for b in g.baselines])                  # the baselines it had to beat
+print([b.hypothesis.claim for b in g.baselines])                  # the baseline hypotheses assessed alongside it
 
 case.confirm(got.trajectories[0], by="analyst", note="checked the socket")   # recorded with who, when and why
 ```

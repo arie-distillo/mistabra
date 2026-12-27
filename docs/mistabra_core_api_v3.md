@@ -45,7 +45,7 @@ What the system and analyst currently believe. Changes during work, after almost
 | Item | Content |
 | --- | --- |
 | Hypotheses | `id`, `version`, `risk_id`, claim, entities, `author` (`analyst` \| `system`), `role` (`primary` \| `baseline`), `lambda` (true when it is an analyst's intuition, section 3.4), `reason` (the analyst's, if given), `status` (`proposed` \| `open` \| `supported` \| `rejected`) |
-| Relations | `baseline_of(B, H)`: B is an ordinary explanation competing with primary H for the same observations |
+| Relations | `baseline_of(B, H)`: B is a baseline hypothesis: an everyday cause that could account for the same observations as primary H |
 | Trajectories | every trajectory raised and kept by the other layer, in the shape of `AssessedTrajectory` (section 4.3), each with `status` (`proposed` \| `confirmed` \| `rejected`) |
 
 The other layer keeps trajectories even when weak, and keeps proposed hypotheses with status `proposed`: combination across episodes (section 5.5) works only on what is kept. Confirmed trajectories also serve as **precedents**: worked examples of how this mission reasons. Trajectories an organization wants to keep beyond a case are promoted by the other layer into mission documents.
@@ -119,8 +119,8 @@ Elements provided by the caller are **given**: the layer assesses them and never
 | 2 | E, S | hypothesis, risk | analyst: "this matters, I don't know what it means" |
 | 3 | E, H | signal, risk (the hypothesis's own risk if stored; derived if a draft) | analyst: "this bears on H, I can't say how" |
 | 4 | E, R | signal, hypothesis | "does this bear on risk R?" |
-| 5 | E, S, H | risk | analyst's hunch, with the hypothesis |
-| 6 | E, S, R | hypothesis | analyst's hunch, with the risk |
+| 5 | E, S, H | risk | analyst's intuition, with the hypothesis |
+| 6 | E, S, R | hypothesis | analyst's intuition, with the risk |
 | 7 | E, H, R | signal | checking a known path |
 | 8 | E, S, H, R | nothing — assess only | the analyst's full trajectory |
 
@@ -135,7 +135,7 @@ Assessment:
 
 AssessmentGroup:
   target:     AssessedTrajectory    # role primary
-  baselines:  [AssessedTrajectory]  # role baseline; competing ordinary explanations
+  baselines:  [AssessedTrajectory]  # role baseline; the baseline hypotheses
   standing:   Standing              # section 5.2
   inconsistency: str | None
 
@@ -189,7 +189,8 @@ With nothing given beyond the episode or the signal (patterns 1 and 2), `scope` 
 
 `score` of a primary trajectory answers: *how much does this episode, on its own, support this hypothesis against its baselines?*
 
-- `0`: irrelevant to the hypothesis, or fully explained by a baseline; `1`: the risk-bearing behaviour itself, with no ordinary explanation.
+- `0`: irrelevant to the hypothesis; `1`: the risk-bearing behaviour itself, with no baseline hypothesis that fits.
+- A hypothesis that fits the episode well scores well even when a baseline fits equally well; it scores higher when it fits better than its baselines, and lower when a baseline fits better.
 - Independent of every other trajectory in the operational context. This keeps it comparable from one episode to the next and protects it from the layer's own earlier guesses.
 - Independent across groups: scores do not sum to anything; one episode may support several hypotheses strongly, or none.
 - Relative within a group: computed from the primary's `fit` against the best baseline's `fit`, its `reach`, signal specificity and source credibility. The function is documented, deterministic given those values, and the same for every implementation of this API version.
@@ -277,7 +278,7 @@ is future work; until then, read them as "stronger than" / "weaker than", and th
 ### 5.3 Reuse of stored hypotheses and baselines
 
 - The layer matches every articulated claim against the stored hypotheses of the relevant risk — including `proposed` ones — and reuses a match when it is the same claim, reporting `match_confidence`. Returning `articulated` for a claim a stored hypothesis already expresses is a defect and is measured (section 8).
-- For a matched or given primary, the layer uses its stored `baseline_of` hypotheses. It adds a new baseline only when the episode suggests an ordinary explanation none of the stored ones covers.
+- For a matched or given primary, the layer uses its stored `baseline_of` hypotheses. It adds a new baseline only when the episode suggests an everyday cause none of the stored ones covers.
 - Rejected hypotheses are never articulated again. If the episode supports a rejected hypothesis, the group is returned with `status: rejected`, under `scope="open"` or when that hypothesis was given.
 
 ### 5.4 New hypotheses
