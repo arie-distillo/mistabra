@@ -77,6 +77,7 @@ class _Run:
         self.read: dict[str, int] = {}
         self.baselines: dict[str, tuple[NewBaseline, ...]] = {}   # risk id -> what this call added to its baselines
         self.relevant: dict[str, bool] = {}
+        self.asks = False
 
     def saw(self, *items):
         for it in items:
@@ -125,7 +126,7 @@ class Core:
             calls=tuple(run.rec.calls))
         return Assessment(groups=tuple(groups), pattern=trajectory.pattern, provenance=prov,
                           new_baselines=tuple(b for rid in sorted(run.baselines) for b in run.baselines[rid]),
-                          relevant_to=tuple(sorted(run.relevant)))
+                          asks_assessor=run.asks, relevant_to=tuple(sorted(run.relevant)))
 
     def run_prompt(self, prompt, variables: dict):
         """Run a caller's own versioned prompt (a `mistabra.core.llm.prompts.Prompt`) through the same provider, cache,
@@ -213,8 +214,12 @@ class Core:
             touches = list(tr.touches)
             covered = self._covered(tr, on_file)
             relevant = tr.relevant and tr.confidence >= self.settings.relevance_threshold
-            if not relevant and not pointed:
+            if tr.asks_assessor:     # never dropped on triage's word alone: "mark as irrelevant" hid one of the 7 it was tried on (v0.13.1)
+                run.asks = True
+            if not relevant and not pointed and not tr.asks_assessor:
                 return []
+            if not relevant and not pointed:      # let through only for the request: an observation of the risk if it supports something
+                matters = False
             if ti.lookback and not relevant:      # re-read for one hypothesis: not an observation of the risk, no reason to update
                 matters, covered = False, covered or bool(self._live_baselines(on_file))
             signal = None
@@ -306,6 +311,8 @@ class Core:
         # 3. the baselines, only when there is a hypothesis to compare them with; both rated in one unlabelled list
         sup = [e for e in entries if e.stance == "supports"]
         if sup:
+            if not ti.lookback:
+                run.relevant[risk.id] = True
             rated = self._baselines(mission, op, ep, risk, on_file, covered, sup, run)
             for e in entries:
                 e.baselines = rated

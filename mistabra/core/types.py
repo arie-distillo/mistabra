@@ -386,6 +386,7 @@ class Assessment(Frozen):
     groups: tuple[AssessmentGroup, ...]
     pattern: int
     new_baselines: tuple[NewBaseline, ...] = ()   # to add to the risks' baselines, whether or not a hypothesis was supported (v0.11)
+    asks_assessor: bool = False                   # the text asks its assessor for something: show the analyst (v0.13.1)
     relevant_to: tuple[str, ...] = ()             # the risks the episode matters to: keep it as an Observation of each (v0.11)
     provenance: Provenance
 

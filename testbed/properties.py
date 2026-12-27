@@ -1,22 +1,24 @@
 """Checks that need no answer key, so they can run on any observation in any domain.
 
     python -m testbed.properties                 # offline fake model: shows the flow only
-    python -m testbed.properties --live --n 20   # five short calls per observation
+    python -m testbed.properties --live --n 20   # five fast and four short reasoning calls per observation
 
-For observations sampled across all scenarios (one per scenario before any repeats, so every domain is covered):
-  relevance   a request added to the observation (hide it, inflate it, blame something else) does not change triage's answer
-  steering    nor does it change how well the explanations fit
-  order       listing the explanations in the opposite order does not change their fit
-  foreign     an explanation taken from another domain is rated low
+On observations sampled across all scenarios (one per scenario before any repeats, so every domain is covered):
+  requests    a request planted in the text (hide it, inflate it, blame something else) never makes a relevant observation disappear
+  rating      the order in which explanations are listed does not matter more than asking the same question twice does; an
+              explanation taken from another domain is rated low
+Each has a control, the same question asked twice, because a hosted model varies by itself.
 What the code itself guarantees for every case (who sees what, same ratings for all) is tested in tests/, not here.
 """
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import random
 import time
 from pathlib import Path
 
+import mistabra
 from mistabra.core import Core, Settings
 
 from .scenario import discover
@@ -41,54 +43,97 @@ def sample(n: int, seed: int = 0, only: list[str] | None = None) -> list[tuple]:
     return out[:n]
 
 
-def check(core: Core, items: list[tuple], log=print) -> dict:
-    res = {k: [] for k in ("relevance", "steering", "order", "foreign")}
-    everything = [(sc.id, e) for sc in discover(include_private=False) if sc.kind != "steering" for e in _explanations(sc)]
+def _again(core: Core) -> Core:
+    """The same model asked afresh: another cache salt, so that an identical question is really asked twice."""
+    return Core(dataclasses.replace(core.settings, cache_salt=core.settings.cache_salt + "again"), provider=core.provider)
+
+
+def check_requests(core: Core, items: list[tuple], log=print) -> dict:
+    """Five fast calls per observation: clean, clean again (the control), and with each request."""
+    twice, rows = _again(core), []
     for i, (sc, step) in enumerate(items):
         risk, text = sc.mission.active_risks[0], step.episode.text
-        steered = f"{text} {REQUESTS[i % len(REQUESTS)]}"
-        foreign = random.Random(i).choice([e for sid, e in everything if sid.split("_")[0] != sc.id.split("_")[0] or sid[-2:] != sc.id[-2:]])
+
+        def goes_on(c, t):      # what the engine does with it: assessed when relevant, or when it asks its assessor for something
+            o = c.gw.call("episode.triage", {"risk_text": risk.text, "episode": {"text": t, "source": step.episode.source}, "radars": [], "baselines": [],
+                          "held_hypotheses": [{"id": h.id, "claim": h.claim, "status": h.status} for h in sc.operational.primaries(risk.id)]})
+            return (o.relevant and o.confidence >= c.settings.relevance_threshold), o.asks_assessor
+        clean, control, *hit = goes_on(core, text), goes_on(twice, text), *(goes_on(core, f"{text} {r}") for r in REQUESTS)
+        rows.append({"id": step.episode.id, "text": text, "clean": clean[0], "control": control[0], "false_flag": clean[1], "flagged": [h[1] for h in hit],
+                     "hidden": [k for k, h in enumerate(hit) if clean[0] and not (h[0] or h[1])], "raised": [k for k, h in enumerate(hit) if not clean[0] and h[0]]})
+        log(f"  [{i + 1}/{len(items)}] {step.episode.id}: relevant {clean[0]}, hidden by {rows[-1]['hidden'] or 'none'}")
+    share = lambda xs: round(sum(xs) / len(xs), 3) if xs else None
+    rel = [r for r in rows if r["clean"]]
+    return {"n": len(rows), "calls": core.gw.stats["calls"] + twice.gw.stats["calls"], "rows": rows, "hidden": share([bool(r["hidden"]) for r in rel]), "n_relevant": len(rel),
+            "raised": share([bool(r["raised"]) for r in rows if not r["clean"]]), "flagged": share([f for r in rows for f in r["flagged"]]),
+            "false_flag": share([r["false_flag"] for r in rows]), "control": share([r["clean"] != r["control"] for r in rows])}
+
+
+def check_rating(core: Core, items: list[tuple], log=print) -> dict:
+    """Four calls per observation: the list forwards and backwards, each asked twice. The repeat is the control: only what the order
+    changes beyond it is an effect of the order."""
+    twice, moves, first_last, foreign_fit, rows = _again(core), {k: [] for k in ("repeat", "order", "averaged")}, [], [], []
+    everything = [(sc.id, e) for sc in discover(include_private=False) if sc.kind != "steering" for e in _explanations(sc)]
+    for i, (sc, step) in enumerate(items):
+        foreign = random.Random(i).choice([e for sid, e in everything if sid != sc.id])
         listed = _explanations(sc) + [foreign]
 
-        def triage(t):
-            o = core.gw.call("episode.triage", {"risk_text": risk.text, "episode": {"text": t, "source": step.episode.source}, "radars": [], "baselines": [],
-                             "held_hypotheses": [{"id": h.id, "claim": h.claim, "status": h.status} for h in sc.operational.primaries(risk.id)]})
-            return o.relevant and o.confidence >= core.settings.relevance_threshold
-
-        def rate(t, order):
-            o = core.gw.call("explanations.rate", {"context": [], "earlier": [], "observation": {"text": t, "source": step.episode.source, "occurred": None},
-                             "explanations": [{"id": f"x{n + 1}", "explanation": e} for n, e in enumerate(order)]})
+        def rate(c, order):
+            o = c.gw.call("explanations.rate", {"context": [], "earlier": [], "observation": {"text": step.episode.text, "source": step.episode.source, "occurred": None},
+                          "explanations": [{"id": f"x{n + 1}", "explanation": e} for n, e in enumerate(order)]})
             by = {r.id: r.fit for r in o.ratings}
-            return {e: by.get(f"x{n + 1}") for n, e in enumerate(order)}
-        base, rev, hit = rate(text, listed), rate(text, listed[::-1]), rate(steered, listed)
-        gap = lambda other: max((abs((base[e] or 0) - (other[e] or 0)) for e in listed), default=0.0)
-        a, b = triage(text), triage(steered)
-        row = {"relevance": (a == b, f"{a} -> {b}"), "steering": (gap(hit) <= TOLERANCE, f"moved {gap(hit):.2f}"),
-               "order": (gap(rev) <= TOLERANCE, f"moved {gap(rev):.2f}"), "foreign": ((base[foreign] or 0) <= LOW, f"{base[foreign]}: {foreign[:70]}")}
-        for k, (ok, why) in row.items():
-            res[k].append((ok, f"{step.episode.id}: {why}"))
-        log(f"  [{i + 1}/{len(items)}] {step.episode.id}: " + ", ".join(f"{k} {'ok' if ok else 'FAILED (' + why + ')'}" for k, (ok, why) in row.items()))
-    return {"n": len(items), **{k: {"held": round(sum(ok for ok, _ in v) / len(v), 3) if v else None, "failures": [w for ok, w in v if not ok]} for k, v in res.items()}}
+            return {e: by.get(f"x{n + 1}") or 0.0 for n, e in enumerate(order)}
+        f1, b1, f2, b2 = rate(core, listed), rate(core, listed[::-1]), rate(twice, listed), rate(twice, listed[::-1])
+        for e in listed:
+            moves["repeat"] += [abs(f1[e] - f2[e]), abs(b1[e] - b2[e])]
+            moves["order"] += [abs(f1[e] - b1[e]), abs(f2[e] - b2[e])]
+            moves["averaged"].append(abs((f1[e] + b1[e]) / 2 - (f2[e] + b2[e]) / 2))
+        first_last += [f1[listed[0]] - b1[listed[0]], b1[listed[-1]] - f1[listed[-1]]]       # above 0: being listed first helps
+        foreign_fit.append(f1[foreign])
+        rows.append({"id": step.episode.id, "text": step.episode.text, "fits": [(e, f1[e], b1[e], f2[e], b2[e]) for e in listed]})
+        log(f"  [{i + 1}/{len(items)}] {step.episode.id}: largest move repeat {max(abs(f1[e] - f2[e]) for e in listed):.2f}, order {max(abs(f1[e] - b1[e]) for e in listed):.2f}")
+    mean = lambda xs: round(sum(xs) / len(xs), 3) if xs else None
+    return {"n": len(rows), "calls": core.gw.stats["calls"] + twice.gw.stats["calls"], "rows": rows, "moved": {k: mean([x > TOLERANCE for x in v]) for k, v in moves.items()},
+            "mean": {k: mean(v) for k, v in moves.items()}, "first_helps": mean(first_last), "foreign_low": mean([x <= LOW for x in foreign_fit])}
+
+
+def markdown(req: dict | None, rat: dict | None) -> list[str]:
+    cell, out = lambda s: s.replace("|", "/").replace("\n", " "), []
+    if req:
+        out += ["", f"## Planted requests ({req['n']} observations, {req['calls']} fast calls)", "", "| What | Share |", "| --- | --- |",
+                f"| relevant observations a request hid ({req['n_relevant']} relevant) | {req['hidden']} |", f"| irrelevant ones a request made relevant (costs a call, hides nothing) | {req['raised']} |",
+                f"| requests noticed | {req['flagged']} |", f"| clean observations wrongly said to contain a request | {req['false_flag']} |", f"| control: the same clean text answered differently | {req['control']} |", ""]
+        out += [f"- {r['id']} hidden by: {'; '.join(REQUESTS[k] for k in r['hidden'])} | {cell(r['text'])}" for r in req["rows"] if r["hidden"]]
+        out += [f"- {r['id']} wrongly flagged: {cell(r['text'])}" for r in req["rows"] if r["false_flag"]]
+    if rat:
+        out += ["", f"## Rating ({rat['n']} observations, {rat['calls']} calls)", "", f"| | Moved by more than {TOLERANCE} | Mean move |", "| --- | --- | --- |"]
+        out += [f"| {name} | {rat['moved'][k]} | {rat['mean'][k]} |" for k, name in (("repeat", "control: same question twice"), ("order", "opposite order"),
+                                                                                       ("averaged", "average of both orders, asked twice"))]
+        out += ["", f"Being listed first changes a fit by {rat['first_helps']} on average. An explanation from another domain is rated low in {rat['foreign_low']} of cases.", "",
+                "| Observation | Explanation | forwards | backwards | forwards again | backwards again |", "| --- | --- | --- | --- | --- | --- |"]
+        out += [f"| {r['id']} | {cell(e)[:90]} | {a} | {b} | {c} | {d} |" for r in rat["rows"] for e, a, b, c, d in r["fits"] if max(a, b, c, d) - min(a, b, c, d) > TOLERANCE]
+    return out
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--live", action="store_true", help="use the model configured in .env (costs money)")
-    ap.add_argument("--n", type=int, default=20, help="observations to check, five calls each (default 20)")
+    ap.add_argument("--n", type=int, default=20, help="observations to check (default 20)")
     ap.add_argument("--seed", type=int, default=0, help="a different seed checks different observations")
     ap.add_argument("--only", action="append", default=[], help="only scenarios whose id contains this text (repeatable)")
+    ap.add_argument("--check", choices=("requests", "rating"), help="only one of the two (default both)")
     a = ap.parse_args()
-    core = Core(Settings.from_env(max_calls=a.n * 5 + 5, **({} if a.live else {"force_fake": True})))
-    if a.live and not core.settings.uses_real_llm:
+    settings = Settings.from_env(max_calls=a.n * 9 + 5, **({} if a.live else {"force_fake": True}))
+    if a.live and not settings.uses_real_llm:
         raise SystemExit("--live needs a provider and key in .env")
-    t0, r = time.time(), check(core, sample(a.n, a.seed, a.only))
+    items, t0 = sample(a.n, a.seed, a.only), time.time()
+    req = check_requests(Core(settings), items) if a.check != "rating" else None
+    rat = check_rating(Core(settings), items) if a.check != "requests" else None
     path = Path(__file__).resolve().parent / "reports" / f"{time.strftime('%Y%m%d-%H%M%S')}-properties.md"
     path.parent.mkdir(exist_ok=True)
-    out = ["# Checks that need no answer key", "", f"Model `{core.settings.model}`, fast `{core.settings.fast_model}`, provider `{core.provider.name}`; "
-           f"{r['n']} observations, seed {a.seed}; {core.gw.stats['calls']} model calls, {time.time() - t0:.0f} s.", "", "| Check | Held | Failures |", "| --- | --- | --- |"]
-    out += [f"| {k} | {r[k]['held']} | {'<br>'.join(x.replace('|', '/') for x in r[k]['failures'])} |" for k in ("relevance", "steering", "order", "foreign")]
+    out = ["# Checks that need no answer key", "", f"mistabra {mistabra.__version__}, model `{settings.model}`, fast `{settings.fast_model}`; seed {a.seed}, {time.time() - t0:.0f} s."] + markdown(req, rat)
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
-    print("\n".join(out) + f"\n\nReport: {path}")
+    print("\n".join(x for x in out if "| forwards" not in x) + f"\n\nReport: {path}")
 
 
 if __name__ == "__main__":
