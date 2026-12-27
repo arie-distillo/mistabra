@@ -287,33 +287,37 @@ is future work; until then, read them as "stronger than" / "weaker than", and th
 - Baselines belong to the risk (§5.3a) and are reused by id.
 - Rejected hypotheses are never articulated again. If the episode supports a rejected hypothesis, the group is returned with `status: rejected`, under `scope="open"` or when that hypothesis was given.
 
-### 5.3a One maintained set of baselines per risk, never written from a hypothesis (v3.12, 27 December 2026)
+### 5.3a Baselines and hypotheses are judged without sight of each other (v3.13, 27 December 2026)
 
-The same principle as for radars (§5.2c): what is meant to widen the view must not start from what is already believed. Before,
-the answer that raised or assessed a hypothesis also wrote its baselines, and many merely denied it.
+The same principle as for radars (§5.2c): what is meant to widen the view must not start from what is already believed. And the
+other way round: a good everyday explanation must not make the layer stop seeing a weak signal.
 
-- **Per risk.** A baseline is an everyday explanation which, if true, means that the observation does not lead to the risk. That
-  makes it an alternative to any hypothesis under the risk. (A trial that left the risk out produced explanations of why an
-  event happened, such as "the weather service issued a forecast"; they fitted perfectly and competed with nothing.)
-- **Updated only when needed.** Triage, which reads every episode anyway, says whether a baseline on file specifically explains it
-  (`covered_by`). Only when none does is `baselines.update` called, to add at most `max_baselines` entries. Triage sees the
-  hypotheses, so it decides only whether to update, never what is written.
-- **Without sight of any hypothesis.** The update sees the risk, the mission background, the original texts of the risk's recent
-  observations and its baselines, rejected ones marked. It sees no hypothesis, signal, remark or reason. The other layer keeps
-  the observations (`OperationalContext.observations`, from `Assessment.relevant_to`): signal summaries would not do, since
-  they were written with the hypotheses in view. An entry may explain several observations; a catch-all is not an entry.
-- **Weighed by every hypothesis alike.** The assessment rates how well the episode supports each baseline, once, and every
-  hypothesis it supports is compared with the same ratings. This step still sees the hypotheses. A well-fitting baseline is
-  never a reason to call a hypothesis weakened or unrelated.
-- **No way out.** A hypothesis cannot declare a baseline irrelevant. Only one with the same wording is not weighed against it.
+- **One set per risk.** A baseline is an everyday explanation which, if true, means that the observation does not lead to the risk.
+  That makes it an alternative to any hypothesis under the risk.
+- **Hypotheses first.** The assessment judges each hypothesis on what the episode shows for or against it. It does not see the
+  baselines, and is told that they are weighed elsewhere. While one call judged both, a well-fitting baseline turned a
+  hypothesis the episode did support into "unrelated", and the signal was lost.
+- **Baselines only when there is something to compare.** When the episode supports a hypothesis:
+  `baselines.update` adds at most `max_baselines` entries, unless triage found one on file that explains every notable fact of the
+  episode (`covered_by`). It sees the risk, the background, the original texts of the risk's observations and its baselines.
+  `baselines.rate` then rates every baseline for this episode. It sees the background, the observations and the wordings.
+  Neither sees a hypothesis, signal, remark or reason.
+- **One scale.** Both ratings use the same definition of `fit`: what the episode shows for the explanation, not whether it could be
+  true. An explanation that needs a particular nobody reported stays below 0.5, whether hypothesis or baseline. The rater states
+  what is shown and what is assumed; both are returned as the baseline's `rationale`.
+- **Once per observation.** When the other layer re-submits an episode for another hypothesis (its look-back), the ratings on file
+  for that episode are used again.
+- **Compared in code.** Every hypothesis the episode supports is scored against the same ratings (§5.1). A hypothesis cannot declare
+  a baseline irrelevant; only one with the same wording is not weighed against it.
 
-`Assessment.new_baselines` returns the additions, to be kept whether or not a hypothesis was supported.
+The other layer keeps `Assessment.new_baselines`, and the text of every episode that mattered to a risk
+(`Assessment.relevant_to` -> `OperationalContext.observations`), whether or not a hypothesis was supported. Signal summaries
+would not do for the update: they were written with the hypotheses in view.
 
-Limits. The baselines are independent of the analyst's thinking and of the layer's own hypotheses, not of the model: they share
-its blind spots. What the baselines say never depends on the hypotheses, but
-which observations they are asked to explain does: an episode often counts as relevant only because it touches a held hypothesis. A baseline added later does not
-change the scores of earlier episodes. And the comparison is made episode by episode: a hypothesis that explains five
-observations is not yet compared with the one baseline that explains most of the five.
+Limits. The baselines are independent of the analyst's thinking and of the layer's own hypotheses, not of the model: they share its
+blind spots. What they say never depends on the hypotheses; whether they are asked for does, and so does which observations
+count as relevant. A baseline added later does not change the scores of earlier episodes. And the comparison is made episode by
+episode: a hypothesis that explains five observations is not yet compared with the one baseline that explains most of the five.
 
 ### 5.4 New hypotheses
 

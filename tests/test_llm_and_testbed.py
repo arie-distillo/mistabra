@@ -195,11 +195,11 @@ def test_nested_json_sent_as_strings_is_decoded():
     args = json.dumps({"relevant": True,
                        "signal": json.dumps({"actor": "weather service", "behaviour": "forecasting heavy rain", "entities": ["Northfield"]}),
                        "new": "\n" + json.dumps([{"claim": "Heavy rain will overwhelm the drains.", "rationale": "more water than the drains take", "reach": 0.4, "fit": 0.3}]) + "\n",
-                       "baselines": json.dumps([json.dumps({"baseline_id": "E1", "fit": 0.6})])})
+                       "stored": json.dumps([json.dumps({"hypothesis_id": "H1", "stance": "weakens", "confidence": 0.6, "fit": 0.1})])})
     p = FakeProvider({"episode.assess": args})
     out = _gw(p).call("episode.assess", {"x": 1})
     assert out.signal.actor == "weather service" and out.new[0].claim.startswith("Heavy rain") and len(p.calls) == 1
-    assert out.baselines[0].baseline_id == "E1"      # decoded at every level
+    assert out.stored[0].hypothesis_id == "H1"       # decoded at every level
 
 
 def test_empty_string_for_an_object_means_not_given():
@@ -307,31 +307,28 @@ def test_baselines_as_plain_strings_and_none_strings_are_accepted():
     assert [x.claim for x in b.baselines] == ["routine work", "a scheduled defrost cycle", "a flat battery"]
 
 
-def test_a_supported_hypothesis_without_its_scores_or_baselines_is_sent_back():
+def test_a_supported_hypothesis_without_its_scores_or_reasoning_is_sent_back():
     """Qwen 3.5 (2026-12-02) proposed hypotheses with only a claim; the defaults made them 'supports, fit 0, no baselines'."""
     from pydantic import ValidationError
 
     from mistabra.core.llm.prompts import AssessOut
     full = {"fit": 0.6, "reach": 0.3, "rationale": "the logger stops when the compressor trips"}
-    rated = [{"baseline_id": "E1", "fit": 0.3}]
     with pytest.raises(ValidationError) as e:
         AssessOut.model_validate({"new": [{"claim": "the logger masks a compressor fault"}]})
     assert {err["loc"][-1] for err in e.value.errors()} == {"fit", "reach", "rationale"}
     with pytest.raises(ValidationError):
-        AssessOut.model_validate({"new": [{**full, "claim": "c"}]})                       # the baselines were not rated
-    with pytest.raises(ValidationError):
-        AssessOut.model_validate({"baselines": rated, "stored": [{**full, "hypothesis_id": "H1", "stance": "supports", "confidence": 0.9, "fit": 0}]})
+        AssessOut.model_validate({"stored": [{**full, "hypothesis_id": "H1", "stance": "supports", "confidence": 0.9, "fit": 0}]})
     with pytest.raises(ValidationError):
         AssessOut.model_validate({"stored": [{"hypothesis_id": "H1", "stance": "weakens", "rationale": "r"}]})
     with pytest.raises(ValidationError):
         AssessOut.model_validate({"given": {"stance": "supports", "fit": 0.5}})
-    ok = AssessOut.model_validate({"baselines": rated, "stored": [{"hypothesis_id": "H1", "stance": "unrelated", "confidence": 0.7, "rationale": "a different shift"},
+    ok = AssessOut.model_validate({"stored": [{"hypothesis_id": "H1", "stance": "unrelated", "confidence": 0.7, "rationale": "a different shift"},
                                               {"hypothesis_id": "H2", "stance": "weakens", "confidence": 0.6, "fit": 0.1, "rationale": "r"}],
                                    "new": [{**full, "claim": "c"}]})
     assert ok.new[0].fit == 0.6 and ok.stored[1].fit == 0.1
 
 
-def test_the_schema_the_model_sees_requires_scores_and_baselines_where_they_count():
+def test_the_schema_the_model_sees_requires_scores_and_reasoning_where_they_count():
     from mistabra.core.llm.prompts import AssessOut
     d = AssessOut.model_json_schema()["$defs"]
     for name in ("NewHypothesis", "StoredSupports", "GivenSupports"):
@@ -355,7 +352,7 @@ def test_the_schema_the_model_sees_requires_scores_and_baselines_where_they_coun
 def test_an_incomplete_answer_is_sent_back_and_completed():
     answers = iter([{"relevant": True, "new": [{"claim": "the logger masks a compressor fault"}]},
                     {"relevant": True, "new": [{"claim": "the logger masks a compressor fault", "fit": 0.6, "reach": 0.4,
-                                                "rationale": "the gap and the fault coincide"}], "baselines": [{"baseline_id": "E1", "fit": 0.4}]}])
+                                                "rationale": "the gap and the fault coincide"}]}])
     p, rec = FakeProvider({"episode.assess": lambda d: next(answers)}), Recorder()
     out = _gw(p).call("episode.assess", {"episode": {"text": "x"}, "risk_text": "r"}, recorder=rec)
     assert out.new[0].fit == 0.6 and rec.calls[0].retries == 1
@@ -365,7 +362,7 @@ def test_a_cached_answer_that_no_longer_validates_is_asked_again(tmp_path):
     import sqlite3
     path = tmp_path / "c.sqlite"
     v = {"episode": {"text": "x"}, "risk_text": "r"}
-    good = {"relevant": True, "new": [{"claim": "c", "fit": 0.6, "reach": 0.4, "rationale": "the reasoning in a sentence"}], "baselines": [{"baseline_id": "E1", "fit": 0.2}]}
+    good = {"relevant": True, "new": [{"claim": "c", "fit": 0.6, "reach": 0.4, "rationale": "the reasoning in a sentence"}]}
     g = _gw(FakeProvider({"episode.assess": good}), cache_path=path)
     g.call("episode.assess", v)
     con = sqlite3.connect(path)                     # what an older, laxer schema let through
@@ -488,7 +485,6 @@ def test_supports_written_stance_first_parses_as_supports():
     from mistabra.core.llm.prompts import AssessOut
     a = AssessOut.model_validate({"relevant": True, "given": {
         "stance": "supports", "fit": 0.9, "reach": 0.8, "rationale": "The reading confirms the breach."},
-        "baselines": [{"baseline_id": "E1", "rationale": "possible", "fit": 0.3}],
         "stored": [{"stance": "supports", "hypothesis_id": "N1", "confidence": 0.8, "fit": 0.7, "reach": 0.5,
                     "rationale": "Same mechanism."}]})
     assert a.given.stance == "supports" and a.stored[0].stance == "supports"
@@ -541,3 +537,10 @@ def test_the_baselines_look_uses_no_hypothesis_and_reports_the_final_set():
     assert set(core.provider.calls) <= {"radar.derive", "episode.triage", "baselines.update"}
     assert seen and not any(h.claim in x for h in sc.operational.hypotheses for x in seen)     # triage sees them, the update does not
     assert "Baselines at the end" in text and not any(h.claim in text for h in sc.operational.hypotheses)
+
+
+def test_a_case_may_state_its_risk_as_the_outcome_itself():
+    from testbed.scenario import discover
+    sc = {s.id: s for s in discover(include_private=False)}
+    assert sc["miss_05"].mission.risks[0].text == "More diners fall ill after eating at the restaurant."
+    assert "real cause" in sc["miss_01"].mission.risks[0].text

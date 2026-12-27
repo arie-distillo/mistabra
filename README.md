@@ -32,8 +32,8 @@ against it.
 **Every hypothesis is assessed alongside baseline hypotheses, and Mistabra writes them itself.** Weighing competing
 hypotheses is established practice, but the analyst usually chooses which alternatives to list, and the ones we don't
 think of are the ones that trap us. For each risk, Mistabra keeps a set of baseline hypotheses: everyday explanations that would mean the
-observations do not lead to the risk. It writes them without seeing any hypothesis, the analyst's or its own, so they are
-not shaped by what anyone already suspects. A signal scores by how well the hypothesis fits the
+observations do not lead to the risk. It writes and rates them without seeing any hypothesis, the analyst's or its own,
+and assesses the hypotheses without seeing the baselines, so neither side shapes the other. A signal scores by how well the hypothesis fits the
 observation: higher when it fits better than its baselines, lower when a baseline fits better. The baselines and their
 fit are always shown, so the analyst sees what else could be true.
 

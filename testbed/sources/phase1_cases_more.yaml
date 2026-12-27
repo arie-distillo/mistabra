@@ -16,6 +16,7 @@
   capability: missing_hypothesis
   control: false
   domain: food_safety
+  risk: More diners fall ill after eating at the restaurant.
   given_hypotheses:
   - Diners were infected with Salmonella from contaminated raw chicken supplied by the restaurant's poultry supplier.
   - Diners were infected because kitchen staff did not wash their hands properly.

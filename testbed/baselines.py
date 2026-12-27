@@ -5,7 +5,7 @@
 
 Per observation and risk: one triage call (fast model) and, only when no baseline on file explains it, one update
 (reasoning model). As in a full run, triage sees the hypotheses the scenario states and the update never does; those a full
-run would raise on the way are missing, so fewer observations count as relevant here. Writes testbed/reports/<stamp>-baselines.md to read: is each
+run would raise on the way are missing, so fewer observations count as relevant here. A full run updates only when a hypothesis is supported. Writes testbed/reports/<stamp>-baselines.md to read: is each
 entry ONE specific everyday explanation that would mean the risk does not follow, or a restatement, a denial, a catch-all?
 """
 from __future__ import annotations

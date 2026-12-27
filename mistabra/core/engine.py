@@ -7,11 +7,11 @@ Flow per candidate risk:
   1. episode.triage (fast): is the episode relevant — directly, or through a held hypothesis — and which radar does it
      answer? Gives the signal (given | predefined | articulated). Skipped when the analyst gives the signal; an
      irrelevant episode stops here unless the analyst pointed it at a hypothesis or risk.
-  2. baselines.update (reasoning), only when triage finds no baseline on file for the risk that explains the episode: adds
-     everyday explanations. The call sees the risk, its observations and its baselines: no hypothesis, signal or remark
-     of the analyst's (§5.3a).
-  3. episode.assess (reasoning): the fit of those baselines, a verdict on every held hypothesis (supports | weakens |
-     unrelated), and new hypotheses only for mechanisms the held ones miss.
+  2. episode.assess (reasoning): a verdict on every held hypothesis (supports | weakens | unrelated), and new hypotheses
+     only for mechanisms the held ones miss. It does not see the baselines.
+  3. When a hypothesis is supported, the baselines it is compared with (§5.3a). baselines.update adds everyday
+     explanations when triage found none on file that explains the episode; baselines.rate rates them on the scale used for
+     hypotheses. Neither sees a hypothesis, signal or remark of the analyst's.
   4. standing.judge (reasoning): every hypothesis the episode touched, judged together, before and after this episode.
 Then score (formula, the episode alone) and provenance. radar.derive runs once per mission version and risk.
 
@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 
 from .llm import Gateway, LLMAuthError, LLMError, Recorder, make_backend
-from .llm.prompts import ASSESS_WITHOUT_BASELINES, GivenUnrelated
+from .llm.prompts import GivenUnrelated
 from .scoring import score_margin, noisy_or, score_from, uses, weaken_factor, weight_of
 from .settings import Settings
 from .types import (AssessedTrajectory, Assessment, AssessmentGroup, Episode, Hypothesis, HypothesisDraft, HypothesisRef,
@@ -66,7 +66,7 @@ class _Entry:
     href: HypothesisRef
     stance: str
     verdict: object
-    baselines: tuple = ()          # the episode's baselines as rated in the same answer: (HypothesisRef, outcome, rating)
+    baselines: tuple = ()          # the risk's baselines as rated for this episode: (HypothesisRef, outcome, rationale, fit)
 
 
 class _Run:
@@ -222,15 +222,11 @@ class Core:
                 signal = SignalOut(content=SignalContent(**self._content(tr.content)), origin="predefined" if radar else "articulated",
                                    radar=radar)
 
-        # 2. the risk's baselines, updated blind when none explains the episode; then the assessment: their fit, verdicts, new ones
+        # 2. the assessment: verdicts on held hypotheses, new ones. It does not see the baselines
         if matters:
             run.relevant[risk.id] = True
-        own = () if covered else self._update_baselines(mission, op, ep, risk, on_file, run)
         precedents = op.precedents(risk.id)
         run.saw(*precedents)
-        stored = [h for h in on_file if h.status != "rejected"][: self.settings.max_offered_baselines]
-        run.saw(*stored)
-        offered = {**{f"new{i + 1}": b for i, b in enumerate(own)}, **{h.id: h for h in stored}}
         def evidence(hid):   # what is already on file for a hypothesis, neutral facts included: they can combine with this episode
             return [f"({t.stance}) {t.signal.summary}" for t in op.attached(hid)
                     if t.status != "rejected" and t.episode_id != ep.id][-self.settings.max_evidence:]
@@ -245,14 +241,11 @@ class Core:
             "detected_signal": None if signal is None or signal.origin == "given" else signal.content.model_dump(),
             "given_hypothesis": None if given_claim is None else {
                 "claim": given_claim, "evidence": evidence(given_h.id) if given_h else []},
-            "baselines": [{"id": k, "claim": b.claim, "new": isinstance(b, NewBaseline)} for k, b in offered.items()],
             "held_hypotheses": [] if given_claim else [held_view(h) for h in self._focus(held, touches, ep.text)],
             "precedents": [{"claim": known[t.hypothesis_id].claim if t.hypothesis_id in known else "", "rationale": t.rationale,
                             "fit": t.fit, "reach": t.reach} for t in precedents],
             "max_new": 0 if given_claim else self.settings.max_trajectories}
-        how = None if offered else ASSESS_WITHOUT_BASELINES
-        out = self.gw.call("episode.assess", assess_in, recorder=run.rec, prompt=how)
-        rated = self._rated(out, offered)
+        out = self.gw.call("episode.assess", assess_in, recorder=run.rec)
 
         entries: list[_Entry] = []
         if given_claim is not None:
@@ -262,8 +255,6 @@ class Core:
             entries.append(_Entry(href, "neutral" if v.stance == "unrelated" else v.stance, v))   # the analyst asked: always answered
             if given_h is not None:   # a held hypothesis given with an episode (the other layer's look-back, too) may be sharpened
                 entries += self._sharpen(op, ep, risk, known, entries, {_norm(given_h.claim), *retired}, run)
-            for e in entries:
-                e.baselines = rated
         else:
             seen = set(retired)   # a superseded claim is never articulated again (its refinement holds it)
             for v in out.stored:
@@ -301,9 +292,7 @@ class Core:
                                                     refines=n.refines if n.refines in known else None), "supports", n))
             entries = [e for e in entries if include_rejected or e.href.status != "rejected"]
             entries += self._sharpen(op, ep, risk, known, entries, seen, run)
-            for e in entries:
-                e.baselines = rated
-            entries += self._join(op, ep, risk, known, entries, seen, assess_in, signal, run, offered)
+            entries += self._join(op, ep, risk, known, entries, seen, assess_in, signal, run)
             entries = self._check(op, ep, risk, entries, assess_in, run)
             if not entries:
                 return []
@@ -313,7 +302,13 @@ class Core:
         elif signal.origin == "articulated" and out.signal is not None:
             signal = SignalOut(content=SignalContent(**self._content(out.signal)), origin="articulated")
 
-        # 3. targets and baselines, then one standing call for all of them
+        # 3. the baselines, only when there is a hypothesis to compare them with: updated and rated without sight of any
+        if any(e.stance == "supports" for e in entries):
+            rated = self._baselines(mission, op, ep, risk, on_file, covered, run)
+            for e in entries:
+                e.baselines = rated
+
+        # 4. targets and baselines, then one standing call for all of them
         rref = RiskRef(risk_id=risk.id, origin=risk_origin)
         built = [self._target(ep, signal, rref, e) for e in entries]
         built = [(t.model_copy(update=self._lambda(ti, op, t.hypothesis)), b) for t, b in built]
@@ -409,7 +404,7 @@ class Core:
 
     # ---------------------------------------------------------------- joining (v0.6, spec §5.2c)
     def _join(self, op: OperationalContext, ep: Episode, risk: Risk, known: dict, entries: list, seen: set, assess_in: dict,
-              signal, run: _Run, offered: dict) -> list:
+              signal, run: _Run) -> list:
         """Weak signals rarely each point at their own mechanism: they are often links of one chain, or traces of one cause,
         filed under different hypotheses because each hypothesis was written from the episode that raised it. When this
         episode supports something and the facts on file under the risk sit under at least two hypotheses, ask once: is
@@ -450,15 +445,13 @@ class Core:
             return []
         evidence = [f"(supports) {facts[i]['fact']}" for i in idx if i < len(facts)]
         out = self.gw.call("episode.assess", {**assess_in, "given_hypothesis": {"claim": claim, "evidence": evidence},
-                                              "held_hypotheses": [], "max_new": 0}, recorder=run.rec,
-                           prompt=None if offered else ASSESS_WITHOUT_BASELINES)
+                                              "held_hypotheses": [], "max_new": 0}, recorder=run.rec)
         v = out.given
         if v is None or v.stance != "supports":
             return []
         seen.add(_norm(claim))
         return [_Entry(HypothesisRef(origin="articulated", claim=claim, entities=tuple(v.entities) if getattr(v, "entities", None) else (),
-                                     joins=tuple(joined) + (() if e0.href.id else (e0.href.claim,))), "supports", v,
-                       self._rated(out, offered))]
+                                     joins=tuple(joined) + (() if e0.href.id else (e0.href.claim,))), "supports", v)]
 
     # ---------------------------------------------------------------- baselines (v0.11, spec §5.3a)
     def _live_baselines(self, on_file: list[Hypothesis]) -> list[dict]:
@@ -504,18 +497,46 @@ class Core:
         added = self._update_baselines(mission, op, ep, risk, on_file, run) if relevant and not covered else ()
         return {"relevant": relevant, "covered_by": [i for i in tr.covered_by if covered and op.hypothesis(i)] if relevant else [], "added": added}
 
+    def _baselines(self, mission: MissionContext, op: OperationalContext, ep: Episode, risk: Risk, on_file: list[Hypothesis],
+                   covered: bool, run: _Run) -> tuple:
+        """The risk's baselines, updated if need be and rated for this episode. Hypotheses and baselines are judged by calls
+        that do not see each other, and compared here, in code. While one call judged both (before v0.12), a well-fitting
+        baseline turned a hypothesis the episode did support into "unrelated", and the weak signal was lost."""
+        # Once per observation: one re-read for another hypothesis (a look-back) keeps the ratings it got the first time.
+        if any(o.episode_id == ep.id and o.risk_id == risk.id and o.text == ep.text for o in op.observations):
+            by_id = {h.id: h for h in on_file if h.status != "rejected"}
+            kept = {t.hypothesis_id: t for t in op.trajectories if t.role == "baseline" and t.episode_id == ep.id and t.hypothesis_id in by_id}
+            if kept:
+                run.saw(*(by_id[i] for i in kept))
+                return tuple((HypothesisRef(origin="predefined", id=i, version=by_id[i].version, claim=by_id[i].claim, match_confidence=1.0,
+                                            status=by_id[i].status), t.ordinary_outcome or by_id[i].claim, t.rationale, t.fit) for i, t in kept.items())
+        own = () if covered else self._update_baselines(mission, op, ep, risk, on_file, run)
+        stored = [h for h in on_file if h.status != "rejected"][: self.settings.max_offered_baselines]
+        run.saw(*stored)
+        offered = {**{f"new{i + 1}": b for i, b in enumerate(own)}, **{h.id: h for h in stored}}
+        if not offered:
+            return ()
+        ids = {f"b{i + 1}": k for i, k in enumerate(offered)}      # neutral ids: the rater is not told which ones are new
+        seen = [o for o in op.observations if o.risk_id == risk.id and o.episode_id != ep.id][-self.settings.max_observations:]
+        out = self.gw.call("baselines.rate", {
+            "context": self._snippets(mission, ep.text + " " + risk.text, 4), "earlier": [o.text for o in seen],
+            "observation": {"text": ep.text, "source": ep.source, "occurred": ep.occurred},
+            "explanations": [{"id": n, "claim": offered[k].claim} for n, k in ids.items()]}, recorder=run.rec)
+        return self._rated([r.model_copy(update={"baseline_id": ids.get(r.baseline_id, "")}) for r in out.ratings], offered)
+
     @staticmethod
-    def _rated(out, offered: dict) -> tuple:
+    def _rated(ratings: list, offered: dict) -> tuple:
         """The rated baselines as references: stored ones by id, those this call added as articulated."""
         res = {}
-        for r in out.baselines:
+        for r in ratings:
             b = offered.get(r.baseline_id)
             if b is None or r.baseline_id in res:
                 continue
             new = isinstance(b, NewBaseline)
             ref = (HypothesisRef(origin="articulated", claim=b.claim) if new else
                    HypothesisRef(origin="predefined", id=b.id, version=b.version, claim=b.claim, match_confidence=1.0, status=b.status))
-            res[r.baseline_id] = (ref, (b.ordinary_outcome if new else "") or b.claim, r)
+            res[r.baseline_id] = (ref, (b.ordinary_outcome if new else "") or b.claim,
+                                    f"Shown: {r.shown or 'nothing'}. Assumed: {r.assumed or 'nothing'}.", r.fit)
         return tuple(res.values())
 
     # ---------------------------------------------------------------- one target
@@ -538,9 +559,9 @@ class Core:
 
     def _target(self, ep: Episode, signal: SignalOut, rref: RiskRef, e: "_Entry"):
         v = e.verdict
-        baselines = [AssessedTrajectory(episode_id=ep.id, role="baseline", signal=signal, risk=rref, hypothesis=ref, score=round(r.fit, 3),
-                                        reach=0.0, fit=round(r.fit, 3), rationale=r.rationale, ordinary_outcome=outcome)
-                     for ref, outcome, r in (e.baselines if e.stance == "supports" else ())
+        baselines = [AssessedTrajectory(episode_id=ep.id, role="baseline", signal=signal, risk=rref, hypothesis=ref, score=round(b_fit, 3),
+                                        reach=0.0, fit=round(b_fit, 3), ordinary_outcome=outcome, rationale=why)
+                     for ref, outcome, why, b_fit in (e.baselines if e.stance == "supports" else ())
                      if _norm(ref.claim) != _norm(e.href.claim)]   # never against itself
         fit, reach = round(v.fit, 3), round(v.reach, 3)
         if e.stance in ("weakens", "neutral"):   # no support: standing weighs counter-evidence against it, and ignores neutral

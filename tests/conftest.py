@@ -43,7 +43,7 @@ def op():
 
 def complete(overrides: dict | None) -> dict:
     """Hand-written `episode.assess` answers in tests state only what a test is about (a stance, a claim, a fit). A real
-    answer must also give each supported hypothesis its fit and reach, and rate the episode's baselines (it is sent back
+    answer must also give each supported hypothesis its fit, reach and reasoning (it is sent back
     otherwise); this fills in neutral values for what a fixture leaves out, so each test keeps its point."""
     import json
 
@@ -69,7 +69,6 @@ def complete(overrides: dict | None) -> dict:
                 e.setdefault("reach", 0.3)
                 if len(e.get("rationale") or "") < 12:
                     e["rationale"] = "fixture: the reasoning the test does not state"
-                out.setdefault("baselines", [{"baseline_id": "new1", "fit": 0.2}])
         return out
     out = dict(overrides or {})
     if "episode.assess" in out:

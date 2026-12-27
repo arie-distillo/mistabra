@@ -155,7 +155,8 @@ def from_phase1(path: Path) -> list[Scenario]:
                                 steps=steps, final={"refuted": not c.get("control", False), "refuting": refuting},
                                 note="Data points in order under the stated hypothesis (pattern 3)."))
         else:
-            risk = Risk(id="r1", text=f"A {domain.replace('_', ' ')} failure recurs because its real cause is not identified.")
+            # a case may state its risk as the outcome event itself; the generic sentence is about the investigation, not an outcome
+            risk = Risk(id="r1", text=c.get("risk") or f"A {domain.replace('_', ' ')} failure recurs because its real cause is not identified.")
             hyps = tuple(Hypothesis(id=f"G{i + 1}", risk_id="r1", claim=g, author="analyst", status="open")
                          for i, g in enumerate(c.get("given_hypotheses", [])))
             steps = [Step(episode=e, label=e.id, expect={"role": roles[e.id]}) for e in eps]
