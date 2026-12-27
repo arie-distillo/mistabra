@@ -67,7 +67,9 @@ def complete(overrides: dict | None) -> dict:
                 e.setdefault("fit", 0.5 if stance == "supports" else 0.1)
             if stance == "supports":
                 e.setdefault("reach", 0.3)
-                out.setdefault("baselines", [{"baseline_id": "E1", "fit": 0.2}])
+                if len(e.get("rationale") or "") < 12:
+                    e["rationale"] = "fixture: the reasoning the test does not state"
+                out.setdefault("baselines", [{"baseline_id": "new1", "fit": 0.2}])
         return out
     out = dict(overrides or {})
     if "episode.assess" in out:

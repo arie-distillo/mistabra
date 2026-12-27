@@ -3,15 +3,15 @@ schema its output must satisfy.
 
 Calls per episode (plus radar.derive, cached per mission and risk):
   episode.triage  (fast)       is the episode relevant, directly or through a held hypothesis; which radar it answers
-  episode.baselines (reasoning) once per episode: the everyday causes that could explain it, without sight of any
-                               hypothesis, risk or remark of the analyst's
+  baselines.update (reasoning) only when no baseline on file for the risk explains the episode: the everyday causes to add,
+                              written without sight of any hypothesis or remark of the analyst's
   episode.assess  (reasoning)  the fit of those baselines, a verdict on every held hypothesis, new hypotheses
   standing.judge  (reasoning)  the standing of every hypothesis the episode touched, before and after it
 """
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from typing import Annotated, Literal
 
@@ -104,6 +104,7 @@ class TriageOut(Out):
     confidence: float = 0.5
     radar: int | None = None                 # index of the radar the episode answers, if any
     touches: list[str] = Field(default_factory=list)   # stored hypotheses the episode bears on, for or against
+    covered_by: list[str] = Field(default_factory=list)   # stored baselines that specifically explain the episode (v0.11)
     why: str = ""
     content: ContentOut | None = None
 
@@ -114,8 +115,8 @@ class BlindBaseline(Out):
 
 
 class BlindBaselinesOut(Out):
-    """episode.baselines (v0.10): what else could explain the episode, written without sight of any hypothesis."""
-    baselines: list[BlindBaseline] = Field(min_length=1)
+    """baselines.update (v0.11): additions to a risk's baselines, written without sight of any hypothesis."""
+    baselines: list[BlindBaseline] = Field(default_factory=list)
 
     @field_validator("baselines", mode="before")
     @classmethod
@@ -124,10 +125,9 @@ class BlindBaselinesOut(Out):
 
 
 class BaselineRating(Out):
-    """How well the episode supports one listed baseline: rated once per episode, whatever the hypotheses."""
+    """How well the episode supports one listed baseline: rated once per episode and risk, whatever the hypotheses."""
     baseline_id: str
     fit: float = Field(ge=0, le=1)
-    same_as: str | None = None               # for this episode's baselines: the earlier one that states the same cause
     rationale: str = ""
 
 
@@ -139,9 +139,8 @@ class BaselineRating(Out):
 class _Supports(Out):
     fit: float = Field(gt=0, le=1, description="how well the hypothesis explains the episode, above 0")
     reach: float = Field(ge=0, le=1, description="how far toward the risk the episode reaches")
-    rationale: str = ""
+    rationale: str = Field(min_length=12, description="the reasoning from the episode via the hypothesis to the risk")   # v0.11: Qwen left it empty in 10 of 47
     missing: list[str] = Field(default_factory=list)
-    is_baseline: list[str] = Field(default_factory=list, description="ids of listed baselines that state this same hypothesis; usually empty")
 
 
 class _Weakens(Out):
@@ -149,7 +148,6 @@ class _Weakens(Out):
     reach: float = 0.0
     rationale: str = ""
     missing: list[str] = Field(default_factory=list)
-    is_baseline: list[str] = Field(default_factory=list)
 
 
 class _Unrelated(Out):
@@ -160,7 +158,6 @@ class _Unrelated(Out):
     reach: float = 0.0
     rationale: str = Field(min_length=12, description="one sentence: why the episode neither raises nor lowers this hypothesis")
     missing: list[str] = Field(default_factory=list)
-    is_baseline: list[str] = Field(default_factory=list)
 
 
 # v0.6.5: the stance comes first, and every branch lists the same keys in the same order. Providers that decode a tool
@@ -226,7 +223,7 @@ GivenVerdict = Annotated[Annotated[GivenSupports, Tag("supports")] | Annotated[G
 
 
 class NewHypothesis(_Supports):
-    """A new hypothesis is proposed because the episode supports it: fit and reach are required."""
+    """A new hypothesis is proposed because the episode supports it: fit, reach and rationale are required."""
     claim: str
     entities: list[str] = Field(default_factory=list)
     refines: str | None = None               # id of the held hypothesis whose mechanism this one corrects
@@ -245,7 +242,14 @@ class AssessOut(Out):
         """The schema cannot require ratings only when something is supported, so this check stays."""
         verdicts = [*self.stored, *self.new, *([self.given] if self.given else [])]
         if not self.baselines and any(isinstance(v, _Supports) for v in verdicts):
-            raise ValueError("the episode supports a hypothesis: rate every baseline listed for this episode in `baselines`")
+            raise ValueError("the episode supports a hypothesis: rate the listed baselines in `baselines`, at least the best one")
+        return self
+
+
+class AssessWithoutBaselinesOut(AssessOut):
+    """The same answer when there is no baseline to rate: the update found none and none is on file."""
+    @model_validator(mode="after")
+    def _baselines_rated(self):
         return self
 
 
@@ -314,7 +318,7 @@ ANALYST = ("You are a careful intelligence analyst's co-pilot. You reason about 
            "toward a stated risk through a hypothesis about the world, and you always weigh the ordinary explanations of the "
            "same observation. You never infer intent the episode does not show. " + MATERIAL + " Output only valid JSON.")
 
-# v0.10: the baselines are written by a call that knows of no risk, hypothesis or suspicion; the analyst's prompt speaks of all three.
+# The baselines are written by a call that knows of no hypothesis or suspicion; the analyst's prompt speaks of both.
 PLAIN = ("You know how everyday work, places and equipment behave, and you explain short reports about them. " + MATERIAL
          + " Output only valid JSON.")
 
@@ -347,7 +351,7 @@ PROMPTS: dict[str, Prompt] = {
         "whole range, including unconventional and indirect routes (equipment, suppliers, contractors, software and updates, "
         "insiders, paperwork, physical access), not only the obvious ones: the radars are what keeps the analysis from looking "
         "only where it already looks. Schema: {\"radars\":[{\"query\":str}]}", RadarsOut, "reasoning"),
-    "episode.triage": Prompt("episode.triage", "3", ANALYST,
+    "episode.triage": Prompt("episode.triage", "4", ANALYST,
         "Decide whether the episode bears on the risk, directly or through one of the hypotheses currently held about it. Judge it "
         "against the risk first, as if no hypothesis were held: the held hypotheses can make an episode relevant, never make it "
         "irrelevant, and an episode that points to a route none of them covers is exactly what must not be missed.\n"
@@ -359,24 +363,30 @@ PROMPTS: dict[str, Prompt] = {
         "- relevant: true if the episode touches a held hypothesis, answers a radar, or could be a step toward the risk that a thoughtful "
         "analyst would want to look at. Be conservative otherwise: most episodes are not relevant to most risks. confidence 0-1.\n"
         "- If relevant, content: what in the episode connects it to the risk. " + CONTENT + " why: one sentence.\n"
-
-        "Schema: {\"relevant\":bool,\"confidence\":0-1,\"radar\":int|null,\"touches\":[str],\"why\":str,\"content\":{...}|null}",
+        "- covered_by: the ids of listed baselines (everyday explanations already on file) that explain THIS episode specifically: the "
+        "same ordinary cause at work, not merely a compatible or similar one. If in doubt, leave it out. It never affects relevance.\n"
+        "Schema: {\"relevant\":bool,\"confidence\":0-1,\"radar\":int|null,\"touches\":[str],\"covered_by\":[str],\"why\":str,\"content\":{...}|null}",
         TriageOut, "fast"),
-    "episode.baselines": Prompt("episode.baselines", "1", PLAIN,
-        "Read the episode (a short report) and ask: what would ordinarily explain this? Write 1 to `max` everyday causes that could "
-        "account for it, most plausible first. Each must:\n"
-        "- explain the episode as a whole, not a side detail of it;\n"
-        "- be specific to this episode: name the ordinary activity, routine, role, fault or coincidence at work (e.g. 'the logger "
-        "stops recording during a scheduled defrost cycle'), never a general doubt ('it may be a coincidence', 'the report may be "
-        "wrong');\n"
-        "- be a cause someone who knows this place would find natural, using the background where it helps, and state only "
-        "particulars the episode or the background gives;\n"
-        "- differ from the others in mechanism.\n"
-        "Fewer good ones beat more weak ones. If the episode itself states a role or purpose, start with it. Do not guess what the "
-        "reader may suspect, and do not argue for or against anything.\n"
-        "- claim: the cause, one sentence. ordinary_outcome: how it ordinarily ends, a few words.\n"
+    "baselines.update": Prompt("baselines.update", "1", PLAIN,
+        "You keep a short list of everyday explanations. `risk` is an outcome somebody watches for. `observations` are the reports so "
+        "far that could matter to it; the last one (`new`) is not explained by any entry in `baselines`. Ask: what ordinary "
+        "explanation of the new observation would mean that it does NOT lead to the risk? Add at most `max` entries, best first.\n"
+        "Each entry:\n"
+        "- names ONE specific everyday cause or circumstance at work (a routine, a role, a schedule, a habit of the equipment, a "
+        "usual quantity, a coincidence of two ordinary things), e.g. for 'the lift stopped twice on Monday morning': 'the weekly "
+        "lift inspection takes place on Monday mornings';\n"
+        "- if true, leaves nothing to worry about: it ends in an ordinary outcome, not in the risk. A fault or mistake that would "
+        "itself bring the risk about is not an entry;\n"
+        "- explains why the thing observed happened or is harmless, not why somebody reported it, and does not merely restate it "
+        "('the service issued a forecast') or deny it ('the report is wrong', 'nothing will happen');\n"
+        "- where it honestly can, also explains earlier observations: one everyday cause behind several is worth more than one each. "
+        "Never stretch it, and never write a catch-all ('normal operations', 'routine activity') that would fit anything;\n"
+        "- names only particulars the observations or the background give, and says something no existing entry says. Entries marked "
+        "`rejected` were ruled out: do not write them again.\n"
+        "If nothing honest can be added, return an empty list, unless `baselines` is empty: then give the best one there is.\n"
+        "- claim: one sentence. ordinary_outcome: how it ordinarily ends, a few words.\n"
         "Schema: {\"baselines\":[{\"claim\":str,\"ordinary_outcome\":str}]}", BlindBaselinesOut, "reasoning"),
-    "episode.assess": Prompt("episode.assess", "16", ANALYST,
+    "episode.assess": Prompt("episode.assess", "17", ANALYST,
         "Assess the episode against the risk and the hypotheses held about it (episode -> signal -> hypothesis -> risk).\n"
         "- signal: if both INPUT signal and detected_signal are null, articulate what in the episode connects it to the risk (or to the "
         "given hypothesis) as signal content; otherwise return null. " + CONTENT + "\n"
@@ -422,17 +432,14 @@ PROMPTS: dict[str, Prompt] = {
         "standing judgment's job): reach: how far along the path to the risk the episode sits (0 = remote precursor, 1 = the risk "
         "itself); fit: how well the episode supports the hypothesis on its own (raise for concealment, repetition, odd hours, tooling, explicit intent, "
         "a named target; lower for a named benign role or stated purpose); missing: information that would change the assessment; "
-        "is_baseline: see below. Use precedents (confirmed past trajectories) for consistency.\n"
-        "- baselines: everyday causes that could explain the episode. Those marked `earlier` false were written for this episode by "
-        "someone who saw no hypothesis; the others were written for earlier episodes. Rate them first, on the episode alone, on the "
-        "same scale as a hypothesis's fit: fit = how well the episode supports that cause (a named benign role or stated purpose "
-        "raises it; concealment, repetition, anonymity, tooling lower it). Rate EVERY one written for this episode; of the earlier "
-        "ones return only those that also explain this episode. same_as: when a baseline written for this episode states the same "
-        "cause as an earlier one, the earlier one's id (then do not list that earlier one separately); otherwise null. rationale: one "
-        "sentence. Never write baselines of your own.\n"
-        "- is_baseline (on each hypothesis the episode supports): the ids of listed baselines that state the SAME cause as that "
-        "hypothesis in other words, so that it is not weighed against itself. A cause that merely resembles it is not the same. "
-        "Usually empty.\n"
+        "use precedents (confirmed past trajectories) for consistency.\n"
+        "- baselines: the everyday explanations on file for this risk, written by someone who saw no hypothesis. Rate them first, on "
+        "the episode alone, on the same scale as a hypothesis's fit: fit = how well the episode supports that explanation (a named "
+        "benign role or stated purpose raises it; concealment, repetition, anonymity, tooling lower it). Rate every one marked `new`, "
+        "and of the others each that could explain this episode; leave out those that have nothing to do with it. If the episode "
+        "supports a hypothesis, rate at least the best one. rationale: one sentence. Never write baselines of your own.\n"
+        "- A baseline that explains the episode well is not a reason for \"weakens\" or \"unrelated\": judge each hypothesis on its own "
+        "fit. The comparison is made afterwards.\n"
         "- For a hypothesis the episode weakens: fit = how consistent the hypothesis still is with the episode, on this scale: "
         "0-0.1 the episode rules its mechanism out (a decisive inconsistency: the mechanism cannot have worked as claimed); "
         "0.2-0.4 clearly less likely; 0.5-0.7 slightly less likely (it cuts against a detail, or a different cause is shown "
@@ -440,11 +447,11 @@ PROMPTS: dict[str, Prompt] = {
         "- Never leave these out: every new hypothesis and every held or given one the episode supports carries fit (above 0), reach "
         "and a rationale; every one it weakens carries fit (and a rationale). An answer without them is sent back.\n"
         "- relevant: false only if the episode bears on nothing here.\n"
-        "Schema: {\"relevant\":bool,\"signal\":{...}|null,\"baselines\":[{\"baseline_id\":str,\"fit\":0-1,\"same_as\":str|null,\"rationale\":str}],"
-        "\"given\":{\"stance\":\"supports\"|\"weakens\"|\"unrelated\",\"fit\":0-1,\"reach\":0-1,\"rationale\":str,\"missing\":[str],\"entities\":[str],\"is_baseline\":[str]}|null,"
+        "Schema: {\"relevant\":bool,\"signal\":{...}|null,\"baselines\":[{\"baseline_id\":str,\"fit\":0-1,\"rationale\":str}],"
+        "\"given\":{\"stance\":\"supports\"|\"weakens\"|\"unrelated\",\"fit\":0-1,\"reach\":0-1,\"rationale\":str,\"missing\":[str],\"entities\":[str]}|null,"
         "\"stored\":[{\"stance\":\"supports\"|\"weakens\"|\"unrelated\",\"hypothesis_id\":str,\"confidence\":0-1,\"revised_claim\":str|null,\"fit\":0-1,\"reach\":0-1,"
-        "\"rationale\":str,\"missing\":[str],\"is_baseline\":[str]}],"
-        "\"new\":[{\"claim\":str,\"entities\":[str],\"fit\":0-1,\"reach\":0-1,\"rationale\":str,\"missing\":[str],\"is_baseline\":[str]}]}", AssessOut, "reasoning"),
+        "\"rationale\":str,\"missing\":[str]}],"
+        "\"new\":[{\"claim\":str,\"entities\":[str],\"fit\":0-1,\"reach\":0-1,\"rationale\":str,\"missing\":[str]}]}", AssessOut, "reasoning"),
     "hypothesis.sharpen": Prompt("hypothesis.sharpen", "6", ANALYST,
         "A hypothesis has gathered several supporting facts; the last one is new. Read the claim and the facts together and ask: do "
         "they show the mechanism more specifically than the claim states (who or what is involved, through which route, by which "
@@ -493,3 +500,5 @@ PROMPTS: dict[str, Prompt] = {
         "evidence, consistently with the others. rationale: 2-4 sentences on the change. "
         "Schema: {\"standings\":[{\"key\":str,\"before\":0-1,\"value\":0-1,\"rationale\":str}]}", StandingsOut, "reasoning"),
 }
+
+ASSESS_WITHOUT_BASELINES = replace(PROMPTS["episode.assess"], schema=AssessWithoutBaselinesOut)

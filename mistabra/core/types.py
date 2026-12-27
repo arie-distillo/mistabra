@@ -117,10 +117,20 @@ class StoredTrajectory(Frozen):
     lambda_signal: bool = False                # an analyst's intuition connected the episode to the hypothesis
 
 
+class Observation(Frozen):
+    """The original text of an episode that mattered to a risk. The baselines are updated from these, never from signal
+    summaries: those were written with the hypotheses in view (v0.11, spec §5.3a)."""
+    risk_id: str
+    episode_id: str
+    text: str
+    occurred: str | None = None
+
+
 class OperationalContext(Frozen):
     """What the system and analyst currently believe: hypotheses with relations, and every trajectory kept."""
     hypotheses: tuple[Hypothesis, ...] = ()
     trajectories: tuple[StoredTrajectory, ...] = ()
+    observations: tuple[Observation, ...] = ()
 
     def hypothesis(self, hid: str) -> Hypothesis | None:
         return next((h for h in self.hypotheses if h.id == hid), None)
@@ -211,6 +221,16 @@ class OperationalContext(Frozen):
     def baselines_of(self, hid: str) -> list[Hypothesis]:
         return [h for h in self.hypotheses if h.role == "baseline" and hid in h.baseline_of and h.status != "rejected"]
 
+    def baselines_for(self, risk_id: str) -> list[Hypothesis]:
+        """The everyday explanations on file for a risk, those that explain most episodes first, then the newest; rejected
+        ones included (they must not be written again)."""
+        n = {}
+        for t in self.trajectories:
+            if t.role == "baseline" and t.fit >= 0.5:
+                n.setdefault(t.hypothesis_id, set()).add(t.episode_id)
+        mine = [h for h in self.hypotheses if h.role == "baseline" and h.risk_id == risk_id]
+        return [h for _, h in sorted(enumerate(mine), key=lambda ih: (-len(n.get(ih[1].id, ())), -ih[0]))]
+
     def attached(self, hid: str) -> list[StoredTrajectory]:
         return [t for t in self.trajectories if t.hypothesis_id == hid and t.role == "primary"]
 
@@ -236,9 +256,9 @@ class HypothesisDraft(Frozen):
     claim: str
 
 
-class EpisodeBaseline(Frozen):
-    """An everyday cause that could explain an episode, written without sight of any hypothesis (v0.10, spec §5.3a). It
-    belongs to the episode: every hypothesis the episode supports is weighed against the same ones."""
+class NewBaseline(Frozen):
+    """A baseline to add to a risk's: an everyday explanation written without sight of any hypothesis (v0.11, spec §5.3a)."""
+    risk_id: str
     claim: str
     ordinary_outcome: str = ""
 
@@ -250,7 +270,6 @@ class TrajectoryInput(Frozen):
     what matters in the episode; the layer finds or proposes the hypothesis and connects them, with its reasoning.
     `reason`: the analyst's explanation of why the episode matters for the hypothesis they gave. Without one, connecting the
     episode to a hypothesis is an intuition: its trajectory carries a Lambda signal.
-    `baselines`: the ones an earlier assessment of this same episode returned, so they are not written again.
     `lookback`: set by the other layer when it re-submits an earlier episode for a hypothesis; never an intuition."""
     episode: Episode
     signal: SignalDraft | None = None
@@ -258,7 +277,6 @@ class TrajectoryInput(Frozen):
     risk: str | None = None
     reason: str | None = None
     lookback: bool = False
-    baselines: tuple[EpisodeBaseline, ...] = ()
 
     @property
     def intuition(self) -> bool:
@@ -367,7 +385,8 @@ class Provenance(Frozen):
 class Assessment(Frozen):
     groups: tuple[AssessmentGroup, ...]
     pattern: int
-    baselines: tuple[EpisodeBaseline, ...] = ()   # the episode's own, for the other layer to keep and give back (v0.10)
+    new_baselines: tuple[NewBaseline, ...] = ()   # to add to the risks' baselines, whether or not a hypothesis was supported (v0.11)
+    relevant_to: tuple[str, ...] = ()             # the risks the episode matters to: keep it as an Observation of each (v0.11)
     provenance: Provenance
 
     def group_for(self, hypothesis_id: str) -> AssessmentGroup | None:

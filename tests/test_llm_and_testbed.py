@@ -194,7 +194,7 @@ def test_nested_json_sent_as_strings_is_decoded():
     import json
     args = json.dumps({"relevant": True,
                        "signal": json.dumps({"actor": "weather service", "behaviour": "forecasting heavy rain", "entities": ["Northfield"]}),
-                       "new": "\n" + json.dumps([{"claim": "Heavy rain will overwhelm the drains.", "rationale": "r", "reach": 0.4, "fit": 0.3}]) + "\n",
+                       "new": "\n" + json.dumps([{"claim": "Heavy rain will overwhelm the drains.", "rationale": "more water than the drains take", "reach": 0.4, "fit": 0.3}]) + "\n",
                        "baselines": json.dumps([json.dumps({"baseline_id": "E1", "fit": 0.6})])})
     p = FakeProvider({"episode.assess": args})
     out = _gw(p).call("episode.assess", {"x": 1})
@@ -299,16 +299,12 @@ def test_call_log_records_why_answers_were_sent_back(tmp_path):
 
 
 def test_baselines_as_plain_strings_and_none_strings_are_accepted():
-    from pydantic import ValidationError
-
     from mistabra.core.llm.prompts import AssessOut, BlindBaselinesOut
     out = AssessOut.model_validate({"given": "None", "stored": [
-        {"hypothesis_id": "H1", "stance": "unrelated", "confidence": 0.7, "rationale": "nothing to do with it", "is_baseline": []}]})
-    assert out.given is None and out.stored[0].is_baseline == []
+        {"hypothesis_id": "H1", "stance": "unrelated", "confidence": 0.7, "rationale": "nothing to do with it"}]})
+    assert out.given is None and out.stored[0].stance == "unrelated"
     b = BlindBaselinesOut.model_validate({"baselines": ["routine work", '{"claim": "a scheduled defrost cycle"}', {"claim": "a flat battery"}]})
     assert [x.claim for x in b.baselines] == ["routine work", "a scheduled defrost cycle", "a flat battery"]
-    with pytest.raises(ValidationError):
-        BlindBaselinesOut.model_validate({"baselines": []})
 
 
 def test_a_supported_hypothesis_without_its_scores_or_baselines_is_sent_back():
@@ -316,11 +312,11 @@ def test_a_supported_hypothesis_without_its_scores_or_baselines_is_sent_back():
     from pydantic import ValidationError
 
     from mistabra.core.llm.prompts import AssessOut
-    full = {"fit": 0.6, "reach": 0.3, "rationale": "r"}
+    full = {"fit": 0.6, "reach": 0.3, "rationale": "the logger stops when the compressor trips"}
     rated = [{"baseline_id": "E1", "fit": 0.3}]
     with pytest.raises(ValidationError) as e:
         AssessOut.model_validate({"new": [{"claim": "the logger masks a compressor fault"}]})
-    assert {err["loc"][-1] for err in e.value.errors()} == {"fit", "reach"}
+    assert {err["loc"][-1] for err in e.value.errors()} == {"fit", "reach", "rationale"}
     with pytest.raises(ValidationError):
         AssessOut.model_validate({"new": [{**full, "claim": "c"}]})                       # the baselines were not rated
     with pytest.raises(ValidationError):
@@ -339,7 +335,7 @@ def test_the_schema_the_model_sees_requires_scores_and_baselines_where_they_coun
     from mistabra.core.llm.prompts import AssessOut
     d = AssessOut.model_json_schema()["$defs"]
     for name in ("NewHypothesis", "StoredSupports", "GivenSupports"):
-        assert {"fit", "reach"} <= set(d[name]["required"]) and d[name]["properties"]["fit"]["exclusiveMinimum"] == 0
+        assert {"fit", "reach", "rationale"} <= set(d[name]["required"]) and d[name]["properties"]["fit"]["exclusiveMinimum"] == 0
     assert "fit" in d["StoredWeakens"]["required"]
     # v0.6.3: "unrelated" costs a reason and a confidence like any verdict; Qwen answered every held hypothesis with a bare
     # "unrelated" while it was free. A verdict without a stance is sent back, never read as unrelated.
@@ -359,7 +355,7 @@ def test_the_schema_the_model_sees_requires_scores_and_baselines_where_they_coun
 def test_an_incomplete_answer_is_sent_back_and_completed():
     answers = iter([{"relevant": True, "new": [{"claim": "the logger masks a compressor fault"}]},
                     {"relevant": True, "new": [{"claim": "the logger masks a compressor fault", "fit": 0.6, "reach": 0.4,
-                                                "rationale": "r"}], "baselines": [{"baseline_id": "E1", "fit": 0.4}]}])
+                                                "rationale": "the gap and the fault coincide"}], "baselines": [{"baseline_id": "E1", "fit": 0.4}]}])
     p, rec = FakeProvider({"episode.assess": lambda d: next(answers)}), Recorder()
     out = _gw(p).call("episode.assess", {"episode": {"text": "x"}, "risk_text": "r"}, recorder=rec)
     assert out.new[0].fit == 0.6 and rec.calls[0].retries == 1
@@ -369,7 +365,7 @@ def test_a_cached_answer_that_no_longer_validates_is_asked_again(tmp_path):
     import sqlite3
     path = tmp_path / "c.sqlite"
     v = {"episode": {"text": "x"}, "risk_text": "r"}
-    good = {"relevant": True, "new": [{"claim": "c", "fit": 0.6, "reach": 0.4, "rationale": "r"}], "baselines": [{"baseline_id": "E1", "fit": 0.2}]}
+    good = {"relevant": True, "new": [{"claim": "c", "fit": 0.6, "reach": 0.4, "rationale": "the reasoning in a sentence"}], "baselines": [{"baseline_id": "E1", "fit": 0.2}]}
     g = _gw(FakeProvider({"episode.assess": good}), cache_path=path)
     g.call("episode.assess", v)
     con = sqlite3.connect(path)                     # what an older, laxer schema let through
@@ -530,3 +526,14 @@ def test_a_run_that_selects_no_scenario_says_so():
     from testbed.run import run
     with pytest.raises(SystemExit, match="git pull"):
         run({"force_fake": True}, ["no-such-scenario"], log=lambda *_: None)
+
+
+def test_the_baselines_look_uses_no_hypothesis_and_reports_the_final_set():
+    from mistabra.core import Core
+    from testbed.baselines import develop
+    from testbed.scenario import discover
+    core = Core(Settings(force_fake=True), provider=FakeProvider())
+    sc = next(s for s in discover(include_private=False) if s.id == "miss_05")     # it has two stated hypotheses
+    text = develop(core, sc, log=lambda *_: None)
+    assert set(core.provider.calls) <= {"radar.derive", "episode.triage", "baselines.update"}
+    assert "Baselines at the end" in text and not any(h.claim in text for h in sc.operational.hypotheses)

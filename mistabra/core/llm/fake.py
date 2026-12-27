@@ -200,21 +200,25 @@ class FakeProvider:
         novel = overlap(text, d["risk_text"]) >= 1 and any(k in low for k in NOVEL) and len(low) > 40
         rel = radar is not None or bool(touches) or novel
         return {"relevant": rel, "confidence": 0.8 if rel else 0.85, "radar": radar, "touches": touches,
+                "covered_by": [b["id"] for b in d.get("baselines", []) if b["claim"].lower() in {c.lower() for _, c in self._ordinary(text)}],
                 "why": "fake triage" if rel else "", "content": content(text) if rel else None}
 
-    # ---- baselines: written from the episode alone, rated in the assessment
-    def _episode_baselines(self, d):
-        low = d["episode"]["text"].lower()
-        outs = next(o for pat, o in ORDINARY if re.search(pat, low))
-        return {"baselines": [{"claim": c, "ordinary_outcome": o} for o, c in outs][: d.get("max", 3)]}
+    # ---- baselines: added when none on file explains the episode, rated in the assessment
+    @staticmethod
+    def _ordinary(text):
+        return next(o for pat, o in ORDINARY if re.search(pat, text.lower()))
+
+    def _baselines_update(self, d):
+        have = {b["claim"].lower() for b in d.get("baselines", [])}
+        return {"baselines": [{"claim": c, "ordinary_outcome": o} for o, c in self._ordinary(d["observations"][-1]["text"])
+                              if c.lower() not in have][: d.get("max", 2)]}
 
     # ---- assessment
-    @staticmethod
-    def _rate(ep, listed):
+    def _rate(self, ep, listed):
         f = round(max(0.05, (0.85 if benign(ep) else 0.5) - 0.15 * len(mods(ep))), 3)
-        old = {b["claim"].lower(): b["id"] for b in listed if b.get("earlier")}
-        return [{"baseline_id": b["id"], "fit": f, "same_as": old.get(b["claim"].lower()), "rationale": f"If {b['claim']}, the episode is ordinary."}
-                for b in listed if not b.get("earlier")]
+        fits = {c.lower() for _, c in self._ordinary(ep)}
+        chosen = [b for b in listed if b.get("new") or b["claim"].lower() in fits] or listed[:1]
+        return [{"baseline_id": b["id"], "fit": f, "rationale": f"If {b['claim']}, the episode is ordinary."} for b in chosen]
 
     def _episode_assess(self, d):
         ep = d["episode"]["text"]

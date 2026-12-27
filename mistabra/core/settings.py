@@ -100,8 +100,9 @@ class Settings:
     proposed_weight: float = 0.5            # weight of a `proposed` trajectory in standing; confirmed = 1, rejected = 0
     relevance_threshold: float = 0.5        # triage confidence needed to proceed
     match_threshold: float = 0.6            # a 'supports' verdict on a held hypothesis needs this confidence
-    max_baselines: int = 3                  # everyday causes written per episode
-    max_earlier_baselines: int = 10         # baselines of earlier episodes also offered to an assessment (most recent)
+    max_baselines: int = 2                  # everyday explanations added per update of a risk's baselines
+    max_offered_baselines: int = 10         # of a risk's baselines, how many an assessment weighs (those explaining most first)
+    max_observations: int = 12              # earlier observations of the risk shown to a baselines update (most recent)
     max_trajectories: int = 2               # new hypotheses per episode and risk (held ones get a verdict each)
     max_attached: int = 30                  # attached trajectories weighed in standing (most recent kept)
     extra: dict = field(default_factory=dict)

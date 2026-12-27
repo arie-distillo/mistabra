@@ -7,8 +7,9 @@ Flow per candidate risk:
   1. episode.triage (fast): is the episode relevant — directly, or through a held hypothesis — and which radar does it
      answer? Gives the signal (given | predefined | articulated). Skipped when the analyst gives the signal; an
      irrelevant episode stops here unless the analyst pointed it at a hypothesis or risk.
-  2. episode.baselines (reasoning), once per episode whatever the risks: the everyday causes that could explain it. The
-     call sees the episode and the mission background only: no hypothesis, risk or remark of the analyst's (§5.3a).
+  2. baselines.update (reasoning), only when triage finds no baseline on file for the risk that explains the episode: adds
+     everyday explanations. The call sees the risk, its observations and its baselines: no hypothesis, signal or remark
+     of the analyst's (§5.3a).
   3. episode.assess (reasoning): the fit of those baselines, a verdict on every held hypothesis (supports | weakens |
      unrelated), and new hypotheses only for mechanisms the held ones miss.
   4. standing.judge (reasoning): every hypothesis the episode touched, judged together, before and after this episode.
@@ -30,11 +31,11 @@ from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 
 from .llm import Gateway, LLMAuthError, LLMError, Recorder, make_backend
-from .llm.prompts import GivenUnrelated
+from .llm.prompts import ASSESS_WITHOUT_BASELINES, GivenUnrelated
 from .scoring import score_margin, noisy_or, score_from, uses, weaken_factor, weight_of
 from .settings import Settings
-from .types import (AssessedTrajectory, Assessment, AssessmentGroup, Episode, EpisodeBaseline, Hypothesis, HypothesisDraft, HypothesisRef,
-                    MissionContext, OperationalContext, Provenance, Risk, RiskRef, SignalContent, SignalOut, Standing,
+from .types import (AssessedTrajectory, Assessment, AssessmentGroup, Episode, Hypothesis, HypothesisDraft, HypothesisRef,
+                    MissionContext, NewBaseline, OperationalContext, Provenance, Risk, RiskRef, SignalContent, SignalOut, Standing,
                     TrajectoryInput)
 
 IMPLEMENTATION = "reference"
@@ -65,16 +66,16 @@ class _Entry:
     href: HypothesisRef
     stance: str
     verdict: object
-    baselines: tuple = ()          # the episode's baselines as rated in the same answer: (HypothesisRef, outcome, rating, offered ids)
+    baselines: tuple = ()          # the episode's baselines as rated in the same answer: (HypothesisRef, outcome, rating)
 
 
 class _Run:
     """Bookkeeping for one `assess` call: model calls and operational items read."""
-    def __init__(self, baselines: tuple = ()):
+    def __init__(self):
         self.rec = Recorder()
         self.read: dict[str, int] = {}
-        self.baselines: tuple[EpisodeBaseline, ...] = tuple(baselines)
-        self.lock = threading.Lock()       # risks are assessed in parallel and share the episode's baselines
+        self.baselines: dict[str, tuple[NewBaseline, ...]] = {}   # risk id -> what this call added to its baselines
+        self.relevant: dict[str, bool] = {}
 
     def saw(self, *items):
         for it in items:
@@ -96,7 +97,7 @@ class Core:
             raise ValueError("scope must be 'given' or 'open'")
         if detail not in ("full", "scores"):
             raise ValueError("detail must be 'full' or 'scores'")
-        run = _Run(trajectory.baselines)
+        run = _Run()
         run.rec.label = trajectory.episode.id
         groups = self._groups(mission, operational, trajectory, run, primary=True)
         if scope == "open" and (trajectory.hypothesis is not None or trajectory.risk is not None):
@@ -121,7 +122,9 @@ class Core:
             # answer built entirely from the cache or the offline fake can be reproduced exactly
             deterministic=self.provider.name == "fake" or all(c.cached for c in run.rec.calls),
             calls=tuple(run.rec.calls))
-        return Assessment(groups=tuple(groups), pattern=trajectory.pattern, baselines=run.baselines, provenance=prov)
+        return Assessment(groups=tuple(groups), pattern=trajectory.pattern, provenance=prov,
+                          new_baselines=tuple(b for rid in sorted(run.baselines) for b in run.baselines[rid]),
+                          relevant_to=tuple(sorted(run.relevant)))
 
     def run_prompt(self, prompt, variables: dict):
         """Run a caller's own versioned prompt (a `mistabra.core.llm.prompts.Prompt`) through the same provider, cache,
@@ -134,7 +137,7 @@ class Core:
         return {"provider": self.provider.name, "model": st.model, "fast_model": st.fast_model, "standing": st.standing,
                 "temperature": st.temperature, "new_hypothesis_score": st.new_hypothesis_score,
                 **{k: getattr(st, k) for k in ("relevance_threshold", "match_threshold", "proposed_weight", "unconfirmed_cap", "max_trajectories",
-                                               "max_baselines", "max_earlier_baselines", "max_attached", "max_evidence", "sharpen_after")}}
+                                               "max_baselines", "max_offered_baselines", "max_observations", "max_attached", "max_evidence", "sharpen_after")}}
 
     # ================================================================ groups
     @staticmethod
@@ -195,6 +198,8 @@ class Core:
 
         # 1. triage → signal
         touches: list[str] = []
+        on_file = op.baselines_for(risk.id)
+        covered, matters = False, True
         if ti.signal is not None:
             signal = SignalOut(content=ti.signal.content or SignalContent(summary=ti.signal.note), origin="given")
         else:
@@ -202,24 +207,30 @@ class Core:
             tr = self.gw.call("episode.triage", {
                 "risk_text": risk.text, "episode": {"text": ep.text, "source": ep.source},
                 "radars": [{"index": i, "query": q} for i, q in enumerate(queries)],
-                "held_hypotheses": [{"id": h.id, "claim": h.claim, "status": h.status} for h in held]}, recorder=run.rec)
+                "held_hypotheses": [{"id": h.id, "claim": h.claim, "status": h.status} for h in held],
+                "baselines": self._live_baselines(on_file)}, recorder=run.rec)
             touches = list(tr.touches)
+            covered = self._covered(tr, on_file)
             relevant = tr.relevant and tr.confidence >= self.settings.relevance_threshold
             if not relevant and not pointed:
                 return []
+            if ti.lookback and not relevant:      # re-read for one hypothesis: not an observation of the risk, no reason to update
+                matters, covered = False, covered or bool(self._live_baselines(on_file))
             signal = None
             if relevant:
                 radar = queries[tr.radar] if tr.radar is not None and 0 <= tr.radar < len(queries) else None
                 signal = SignalOut(content=SignalContent(**self._content(tr.content)), origin="predefined" if radar else "articulated",
                                    radar=radar)
 
-        # 2. the episode's baselines, written blind; then the assessment: their fit, verdicts on held hypotheses, new ones
-        own = self._episode_baselines(mission, ep, run)
+        # 2. the risk's baselines, updated blind when none explains the episode; then the assessment: their fit, verdicts, new ones
+        if matters:
+            run.relevant[risk.id] = True
+        own = () if covered else self._update_baselines(mission, op, ep, risk, on_file, run)
         precedents = op.precedents(risk.id)
         run.saw(*precedents)
-        earlier = [h for h in op.hypotheses if h.role == "baseline" and h.risk_id == risk.id][-self.settings.max_earlier_baselines:]
-        run.saw(*earlier)
-        offered = {f"E{i + 1}": b for i, b in enumerate(own)}
+        stored = [h for h in on_file if h.status != "rejected"][: self.settings.max_offered_baselines]
+        run.saw(*stored)
+        offered = {**{f"new{i + 1}": b for i, b in enumerate(own)}, **{h.id: h for h in stored}}
         def evidence(hid):   # what is already on file for a hypothesis, neutral facts included: they can combine with this episode
             return [f"({t.stance}) {t.signal.summary}" for t in op.attached(hid)
                     if t.status != "rejected" and t.episode_id != ep.id][-self.settings.max_evidence:]
@@ -234,14 +245,14 @@ class Core:
             "detected_signal": None if signal is None or signal.origin == "given" else signal.content.model_dump(),
             "given_hypothesis": None if given_claim is None else {
                 "claim": given_claim, "evidence": evidence(given_h.id) if given_h else []},
-            "baselines": [{"id": k, "claim": b.claim, "earlier": False} for k, b in offered.items()]
-                         + [{"id": b.id, "claim": b.claim, "earlier": True} for b in earlier],
+            "baselines": [{"id": k, "claim": b.claim, "new": isinstance(b, NewBaseline)} for k, b in offered.items()],
             "held_hypotheses": [] if given_claim else [held_view(h) for h in self._focus(held, touches, ep.text)],
             "precedents": [{"claim": known[t.hypothesis_id].claim if t.hypothesis_id in known else "", "rationale": t.rationale,
                             "fit": t.fit, "reach": t.reach} for t in precedents],
             "max_new": 0 if given_claim else self.settings.max_trajectories}
-        out = self.gw.call("episode.assess", assess_in, recorder=run.rec)
-        rated = self._rated(out, offered, earlier)
+        how = None if offered else ASSESS_WITHOUT_BASELINES
+        out = self.gw.call("episode.assess", assess_in, recorder=run.rec, prompt=how)
+        rated = self._rated(out, offered)
 
         entries: list[_Entry] = []
         if given_claim is not None:
@@ -292,7 +303,7 @@ class Core:
             entries += self._sharpen(op, ep, risk, known, entries, seen, run)
             for e in entries:
                 e.baselines = rated
-            entries += self._join(op, ep, risk, known, entries, seen, assess_in, signal, run, offered, earlier)
+            entries += self._join(op, ep, risk, known, entries, seen, assess_in, signal, run, offered)
             entries = self._check(op, ep, risk, entries, assess_in, run)
             if not entries:
                 return []
@@ -398,7 +409,7 @@ class Core:
 
     # ---------------------------------------------------------------- joining (v0.6, spec §5.2c)
     def _join(self, op: OperationalContext, ep: Episode, risk: Risk, known: dict, entries: list, seen: set, assess_in: dict,
-              signal, run: _Run, offered: dict, earlier: list) -> list:
+              signal, run: _Run, offered: dict) -> list:
         """Weak signals rarely each point at their own mechanism: they are often links of one chain, or traces of one cause,
         filed under different hypotheses because each hypothesis was written from the episode that raised it. When this
         episode supports something and the facts on file under the risk sit under at least two hypotheses, ask once: is
@@ -439,52 +450,70 @@ class Core:
             return []
         evidence = [f"(supports) {facts[i]['fact']}" for i in idx if i < len(facts)]
         out = self.gw.call("episode.assess", {**assess_in, "given_hypothesis": {"claim": claim, "evidence": evidence},
-                                              "held_hypotheses": [], "max_new": 0}, recorder=run.rec)
+                                              "held_hypotheses": [], "max_new": 0}, recorder=run.rec,
+                           prompt=None if offered else ASSESS_WITHOUT_BASELINES)
         v = out.given
         if v is None or v.stance != "supports":
             return []
         seen.add(_norm(claim))
         return [_Entry(HypothesisRef(origin="articulated", claim=claim, entities=tuple(v.entities) if getattr(v, "entities", None) else (),
                                      joins=tuple(joined) + (() if e0.href.id else (e0.href.claim,))), "supports", v,
-                       self._rated(out, offered, earlier))]
+                       self._rated(out, offered))]
 
-    # ---------------------------------------------------------------- baselines (v0.10, spec §5.3a)
-    def _episode_baselines(self, mission: MissionContext, ep: Episode, run: _Run) -> tuple[EpisodeBaseline, ...]:
-        """The everyday causes that could explain the episode, written once per `assess` call, by a call that is given
-        nothing of what anyone suspects. Written in the same answer as the hypothesis they compete with (before v0.10),
-        they came from a model that had just argued for it."""
-        with run.lock:
-            if not run.baselines:
-                out = self.gw.call("episode.baselines", {
-                    "episode": {"text": ep.text, "source": ep.source, "occurred": ep.occurred},
-                    "context": self._snippets(mission, ep.text, 4), "max": self.settings.max_baselines}, recorder=run.rec)
-                got: dict[str, EpisodeBaseline] = {}
-                for b in out.baselines:
-                    got.setdefault(_norm(b.claim), EpisodeBaseline(claim=b.claim.strip(), ordinary_outcome=b.ordinary_outcome.strip()))
-                run.baselines = tuple(got.values())[: self.settings.max_baselines]
-            return run.baselines
+    # ---------------------------------------------------------------- baselines (v0.11, spec §5.3a)
+    def _live_baselines(self, on_file: list[Hypothesis]) -> list[dict]:
+        return [{"id": h.id, "claim": h.claim} for h in on_file if h.status != "rejected"][: self.settings.max_offered_baselines]
+
+    def _covered(self, tr, on_file: list[Hypothesis]) -> bool:
+        """Triage only decides whether an update is needed, never what it says: it sees the hypotheses, the update does not."""
+        return bool(set(tr.covered_by) & {b["id"] for b in self._live_baselines(on_file)})
+
+    def _update_baselines(self, mission: MissionContext, op: OperationalContext, ep: Episode, risk: Risk, on_file: list[Hypothesis],
+                          run: _Run) -> tuple[NewBaseline, ...]:
+        """Adds everyday explanations to a risk's baselines when none on file explains the episode. Written in the same answer
+        as the hypothesis they compete with (before v0.10) many merely denied it; written from the episode alone, without the
+        risk (v0.10), many explained why the event happened and competed with nothing ("the weather service issued a
+        forecast"), yet fitted at 0.95. So: from the risk, as the radars are, and never from a hypothesis."""
+        if risk.id not in run.baselines:
+            seen = [o for o in op.observations if o.risk_id == risk.id and o.episode_id != ep.id][-self.settings.max_observations:]
+            out = self.gw.call("baselines.update", {
+                "risk": risk.text, "context": self._snippets(mission, ep.text + " " + risk.text, 4), "max": self.settings.max_baselines,
+                "observations": [{"text": o.text, "occurred": o.occurred} for o in seen]
+                                + [{"text": ep.text, "occurred": ep.occurred, "new": True}],
+                "baselines": [{"claim": h.claim, **({"rejected": True} if h.status == "rejected" else {})} for h in on_file]}, recorder=run.rec)
+            got, have = [], {_norm(h.claim) for h in on_file}
+            for b in out.baselines:
+                if _norm(b.claim) not in have:
+                    have.add(_norm(b.claim))
+                    got.append(NewBaseline(risk_id=risk.id, claim=b.claim.strip(), ordinary_outcome=b.ordinary_outcome.strip()))
+            run.baselines[risk.id] = tuple(got[: self.settings.max_baselines])
+        return run.baselines[risk.id]
+
+    def baseline_step(self, mission: MissionContext, op: OperationalContext, ep: Episode, risk: Risk) -> dict:
+        """Triage and baselines update for one episode and risk, without an assessment: a cheap look at how a risk's baselines
+        develop (`python -m testbed.baselines`)."""
+        run = _Run()
+        on_file = op.baselines_for(risk.id)
+        tr = self.gw.call("episode.triage", {
+            "risk_text": risk.text, "episode": {"text": ep.text, "source": ep.source}, "held_hypotheses": [],
+            "radars": [{"index": i, "query": q} for i, q in enumerate(self._radar_queries(mission, op, risk, run))],
+            "baselines": self._live_baselines(on_file)}, recorder=run.rec)
+        relevant, covered = tr.relevant and tr.confidence >= self.settings.relevance_threshold, self._covered(tr, on_file)
+        added = self._update_baselines(mission, op, ep, risk, on_file, run) if relevant and not covered else ()
+        return {"relevant": relevant, "covered_by": [i for i in tr.covered_by if covered and op.hypothesis(i)] if relevant else [], "added": added}
 
     @staticmethod
-    def _rated(out, offered: dict[str, EpisodeBaseline], earlier: list[Hypothesis]) -> tuple:
-        """The rated baselines as references: a stored one when the cause was already seen (same_as, or the same claim), a
-        new one otherwise. One the analyst rejected is not weighed again."""
-        by_id = {b.id: b for b in earlier}
-        by_claim = {_norm(b.claim): b for b in earlier}
-        res: dict[str, tuple] = {}
-        for r in sorted(out.baselines, key=lambda r: r.baseline_id not in offered):   # this episode's first: they carry the outcome
-            mine = offered.get(r.baseline_id)
-            old = by_id.get(r.baseline_id) if mine is None else (by_id.get(r.same_as or "") or by_claim.get(_norm(mine.claim)))
-            if (mine is None and old is None) or (old is not None and old.status == "rejected"):
+    def _rated(out, offered: dict) -> tuple:
+        """The rated baselines as references: stored ones by id, those this call added as articulated."""
+        res = {}
+        for r in out.baselines:
+            b = offered.get(r.baseline_id)
+            if b is None or r.baseline_id in res:
                 continue
-            key = old.id if old is not None else _norm(mine.claim)
-            ids = {r.baseline_id} | ({old.id} if old is not None else set())
-            if key in res:                 # two of this episode's match one stored cause: one baseline, the better fit
-                ref, outcome, r0, ids0 = res[key]
-                res[key] = (ref, outcome, r if r.fit > r0.fit else r0, ids0 | ids)
-                continue
-            ref = (HypothesisRef(origin="predefined", id=old.id, version=old.version, claim=old.claim, match_confidence=1.0, status=old.status)
-                   if old is not None else HypothesisRef(origin="articulated", claim=mine.claim))
-            res[key] = (ref, (mine.ordinary_outcome if mine is not None else "") or ref.claim, r, ids)
+            new = isinstance(b, NewBaseline)
+            ref = (HypothesisRef(origin="articulated", claim=b.claim) if new else
+                   HypothesisRef(origin="predefined", id=b.id, version=b.version, claim=b.claim, match_confidence=1.0, status=b.status))
+            res[r.baseline_id] = (ref, (b.ordinary_outcome if new else "") or b.claim, r)
         return tuple(res.values())
 
     # ---------------------------------------------------------------- one target
@@ -507,11 +536,10 @@ class Core:
 
     def _target(self, ep: Episode, signal: SignalOut, rref: RiskRef, e: "_Entry"):
         v = e.verdict
-        same = set(v.is_baseline) if e.stance == "supports" else set()   # a baseline that states this very hypothesis: not weighed
         baselines = [AssessedTrajectory(episode_id=ep.id, role="baseline", signal=signal, risk=rref, hypothesis=ref, score=round(r.fit, 3),
                                         reach=0.0, fit=round(r.fit, 3), rationale=r.rationale, ordinary_outcome=outcome)
-                     for ref, outcome, r, ids in (e.baselines if e.stance == "supports" else ())
-                     if not ids & same and _norm(ref.claim) != _norm(e.href.claim)]
+                     for ref, outcome, r in (e.baselines if e.stance == "supports" else ())
+                     if _norm(ref.claim) != _norm(e.href.claim)]   # never against itself
         fit, reach = round(v.fit, 3), round(v.reach, 3)
         if e.stance in ("weakens", "neutral"):   # no support: standing weighs counter-evidence against it, and ignores neutral
             fit, reach, score = round(min(v.fit, 0.3), 3), 0.0, 0.0

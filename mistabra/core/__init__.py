@@ -7,10 +7,10 @@ It keeps no state; `mistabra.casebook` is the layer that keeps a case between ca
 """
 from .engine import Core, assess
 from .settings import Settings
-from .types import (AssessedTrajectory, Assessment, AssessmentGroup, Document, Episode, EpisodeBaseline, Hypothesis, HypothesisDraft,
-                    HypothesisRef, MissionContext, OperationalContext, Provenance, Risk, SignalContent, SignalDraft,
+from .types import (AssessedTrajectory, Assessment, AssessmentGroup, Document, Episode, Hypothesis, HypothesisDraft,
+                    HypothesisRef, MissionContext, NewBaseline, Observation, OperationalContext, Provenance, Risk, SignalContent, SignalDraft,
                     Standing, StoredTrajectory, TrajectoryInput)
 
-__all__ = ["Core", "assess", "Settings", "AssessedTrajectory", "Assessment", "AssessmentGroup", "Document", "Episode", "EpisodeBaseline",
-           "Hypothesis", "HypothesisDraft", "HypothesisRef", "MissionContext", "OperationalContext", "Provenance", "Risk",
+__all__ = ["Core", "assess", "Settings", "AssessedTrajectory", "Assessment", "AssessmentGroup", "Document", "Episode",
+           "Hypothesis", "HypothesisDraft", "HypothesisRef", "MissionContext", "NewBaseline", "Observation", "OperationalContext", "Provenance", "Risk",
            "SignalContent", "SignalDraft", "Standing", "StoredTrajectory", "TrajectoryInput"]

@@ -15,6 +15,8 @@ python -m testbed.run --live --only miss_ --jobs 6  # a subset, scenarios in par
 Each run writes `testbed/reports/<stamp>-*.json` and `.md`, plus `<stamp>-calls.jsonl` with every model prompt and
 answer. `--max-calls` (default 4000 per run) stops a run that grows beyond budget.
 
+`python -m testbed.baselines --live` shows only how a risk's baselines develop over a few scenarios, at a fraction of the cost.
+
 | Id | What it measures | Cases |
 | --- | --- | --- |
 | A1 | score lands in labelled bands; positives above hard negatives | a labelled set of 31 episodes, authored scenarios |

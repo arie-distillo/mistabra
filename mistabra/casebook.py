@@ -38,10 +38,10 @@ from .core.scoring import noisy_or, weight_of
 from .core.types import (
     Assessment,
     Episode,
-    EpisodeBaseline,
     Hypothesis,
     HypothesisRef,
     MissionContext,
+    Observation,
     OperationalContext,
     SignalDraft,
     StoredTrajectory,
@@ -102,7 +102,7 @@ class Casebook:
         self.assessments: list[dict] = []         # audit: one record per core call
         self.decisions: list[dict] = []           # audit: one record per analyst decision
         self.traj_assessment: dict[str, str] = {}  # trajectory id -> assessment id it came from
-        self.episode_baselines: dict[str, dict] = {}   # episode id -> {"text", "baselines"}: written once, reused in look-backs (v0.10)
+        self.observations: list[Observation] = list(operational.observations) if operational else []   # per risk: what its baselines must explain
         self._n = {"H": 0, "N": 0, "B": 0, "T": 0, "A": 0, "D": 0}
         self._lock = threading.Lock()
         self.path = Path(path) if path else None
@@ -112,7 +112,7 @@ class Casebook:
     # ================================================================ the case
     @property
     def op(self) -> OperationalContext:
-        return OperationalContext(hypotheses=tuple(self.hyps), trajectories=tuple(self.trs))
+        return OperationalContext(hypotheses=tuple(self.hyps), trajectories=tuple(self.trs), observations=tuple(self.observations))
 
     def hypothesis(self, hid: str) -> Hypothesis | None:
         return next((h for h in self.hyps if h.id == hid), None)
@@ -233,9 +233,9 @@ class Casebook:
         trajectory carries a Lambda signal. Model errors propagate (nothing is stored for a failed call)."""
         before = {h.id for h in self.hyps}
         a = self.core.assess(self.mission, self.op, TrajectoryInput(episode=episode, signal=signal, hypothesis=hypothesis, risk=risk,
-                                                                    reason=reason, baselines=self._baselines_for(episode)), scope=scope, detail=detail)
+                                                                    reason=reason), scope=scope, detail=detail)
         with self._lock:
-            self._remember_baselines(episode, a)
+            self._keep_baselines(a, episode)
             hids, tids = self._keep(a, episode)
             if not a.groups and hypothesis is None:
                 self.unattached.append({"episode": episode.model_dump(mode="json"), "risk": risk})
@@ -261,11 +261,11 @@ class Casebook:
                 self.lookback_budget -= len(picked)
             for u in picked:
                 ep = Episode.model_validate(u["episode"])
-                b = self.core.assess(self.mission, self.op, TrajectoryInput(episode=ep, hypothesis=h.id, risk=h.risk_id, lookback=True,
-                                                                            baselines=self._baselines_for(ep)))
+                b = self.core.assess(self.mission, self.op, TrajectoryInput(episode=ep, hypothesis=h.id, risk=h.risk_id, lookback=True))
                 calls += b.provenance.calls
                 with self._lock:
-                    self._remember_baselines(ep, b)
+                    self._keep_baselines(b, ep)
+                    self._save()
                 kept = [g for g in b.groups if g.target.stance in ("supports", "weakens")
                         and (g.target.hypothesis.id == h.id or g.target.hypothesis.refines == h.id)]   # + a sharpening it caused
                 if not kept:
@@ -287,13 +287,14 @@ class Casebook:
                                 prompt=LOOKBACK)
         return [cands[i] for i in dict.fromkeys(out.indices) if 0 <= i < len(cands)][: self.per_hypothesis]
 
-    def _baselines_for(self, ep: Episode) -> tuple[EpisodeBaseline, ...]:
-        kept = self.episode_baselines.get(ep.id)
-        return tuple(EpisodeBaseline.model_validate(b) for b in kept["baselines"]) if kept and kept["text"] == ep.text else ()
-
-    def _remember_baselines(self, ep: Episode, a: Assessment) -> None:
-        if a.baselines:
-            self.episode_baselines[ep.id] = {"text": ep.text, "baselines": [b.model_dump(mode="json") for b in a.baselines]}
+    def _keep_baselines(self, a: Assessment, ep: Episode) -> None:
+        """A risk's baselines and observations are kept whether or not the episode supported a hypothesis (v0.11)."""
+        for b in a.new_baselines:
+            self._hyp_id(HypothesisRef(origin="articulated", claim=b.claim), b.risk_id, "baseline")
+        gone = {(rid, ep.id) for rid in a.relevant_to}
+        self.observations = [o for o in self.observations if (o.risk_id, o.episode_id) not in gone]
+        self.observations += [Observation(risk_id=rid, episode_id=ep.id, text=ep.text, occurred=ep.occurred if isinstance(ep.occurred, str) else None)
+                              for rid in a.relevant_to]
 
     # ================================================================ keeping what the core returned
     def _keep(self, a: Assessment, episode: Episode, lookback_for: str | None = None) -> tuple[list[str], list[str]]:
@@ -462,7 +463,7 @@ class Casebook:
         return {"hypotheses": [h.model_dump(mode="json", by_alias=True) for h in self.hyps],
                 "trajectories": [t.model_dump(mode="json") for t in self.trs], "unattached": self.unattached,
                 "assessments": self.assessments, "decisions": self.decisions, "traj_assessment": self.traj_assessment,
-                "episode_baselines": self.episode_baselines, "counters": self._n, "mission_version": self.mission.version, "format": FORMAT}
+                "observations": [o.model_dump(mode="json") for o in self.observations], "counters": self._n, "mission_version": self.mission.version, "format": FORMAT}
 
     def _save(self):
         if self.path is None:
@@ -490,7 +491,7 @@ class Casebook:
         self.trs = [StoredTrajectory.model_validate(t) for t in st.get("trajectories", [])]
         self.unattached, self.assessments = st.get("unattached", []), st.get("assessments", [])
         self.decisions, self.traj_assessment = st.get("decisions", []), st.get("traj_assessment", {})
-        self.episode_baselines = st.get("episode_baselines", {})
+        self.observations = [Observation.model_validate(o) for o in st.get("observations", [])]
         self._n.update(st.get("counters", {}))
 
 

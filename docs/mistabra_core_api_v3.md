@@ -45,7 +45,8 @@ What the system and analyst currently believe. Changes during work, after almost
 | Item | Content |
 | --- | --- |
 | Hypotheses | `id`, `version`, `risk_id`, claim, entities, `author` (`analyst` \| `system`), `role` (`primary` \| `baseline`), `lambda` (true when it is an analyst's intuition, section 3.4), `reason` (the analyst's, if given), `status` (`proposed` \| `open` \| `supported` \| `rejected`) |
-| Relations | `baseline_of(B, H)`: B is a baseline hypothesis: an everyday cause that could account for an observation that supports primary H. One baseline may compete with several hypotheses |
+| Relations | `baseline_of(B, H)`: B is a baseline hypothesis: an everyday explanation of an observation that supports primary H. One baseline may compete with several hypotheses |
+| Observations | the original text of every episode that mattered to a risk, per risk (section 5.3a) |
 | Trajectories | every trajectory raised and kept by the other layer, in the shape of `AssessedTrajectory` (section 4.3), each with `status` (`proposed` \| `confirmed` \| `rejected`) |
 
 The other layer keeps trajectories even when weak, and keeps proposed hypotheses with status `proposed`: combination across episodes (section 5.5) works only on what is kept. Confirmed trajectories also serve as **precedents**: worked examples of how this mission reasons. Trajectories an organization wants to keep beyond a case are promoted by the other layer into mission documents.
@@ -111,7 +112,6 @@ assess(mission, operational, trajectory, *, scope="given", detail="full") -> Ass
 | `signal` | no | a draft: content fields and/or a free-text note of what matters |
 | `hypothesis` | no | a reference (`id` in operational context) or a draft (free-text claim) |
 | `risk` | no | a reference (`id` in mission context) |
-| `baselines` | no | the baselines an earlier assessment of this same episode returned, so they are not written again (§5.3a) |
 
 Elements provided by the caller are **given**: the layer assesses them and never replaces them. Elements not provided are completed by the layer, as `predefined` or `articulated`.
 
@@ -135,7 +135,8 @@ When given elements do not fit together — a stored hypothesis belongs to anoth
 ```
 Assessment:
   groups:     [AssessmentGroup]     # empty: the episode bears on no active risk
-  baselines:  [EpisodeBaseline]     # {claim, ordinary_outcome}: the episode's own (section 5.3a); empty if none were needed
+  new_baselines: [NewBaseline]      # {risk_id, claim, ordinary_outcome}: to add to the risks' baselines (section 5.3a)
+  relevant_to: [risk_id]            # the risks the episode matters to: keep it as an observation of each
   provenance: Provenance
 
 AssessmentGroup:
@@ -283,33 +284,39 @@ is future work; until then, read them as "stronger than" / "weaker than", and th
 ### 5.3 Reuse of stored hypotheses and baselines
 
 - The layer matches every articulated claim against the stored hypotheses of the relevant risk — including `proposed` ones — and reuses a match when it is the same claim, reporting `match_confidence`. Returning `articulated` for a claim a stored hypothesis already expresses is a defect and is measured (section 8).
-- Baselines belong to the episode (§5.3a). One that states the same cause as a stored baseline is returned as that stored one.
+- Baselines belong to the risk (§5.3a) and are reused by id.
 - Rejected hypotheses are never articulated again. If the episode supports a rejected hypothesis, the group is returned with `status: rejected`, under `scope="open"` or when that hypothesis was given.
 
-### 5.3a Baselines are written without sight of any hypothesis (v3.11, 27 December 2026)
+### 5.3a One maintained set of baselines per risk, never written from a hypothesis (v3.12, 27 December 2026)
 
 The same principle as for radars (§5.2c): what is meant to widen the view must not start from what is already believed. Before,
-the answer that raised or assessed a hypothesis also wrote its baselines, so they came from a model that had just argued for it.
+the answer that raised or assessed a hypothesis also wrote its baselines, and many merely denied it.
 
-- **Written once per episode**, by a separate call (`episode.baselines`) that sees the episode and the mission background only:
-  no hypothesis, risk, signal, remark or reason. It returns up to `max_baselines` everyday causes of the episode as a whole.
-- **The same for every hypothesis and risk.** `Assessment.baselines` returns them; the other layer keeps them with the episode and
-  gives them back (`TrajectoryInput.baselines`) when it re-submits it, so a later hypothesis meets the same baselines.
-- **Rated once.** The assessment rates how well the episode supports each one, on the scale used for a hypothesis's `fit`. This
-  step still sees the hypotheses.
-- **Recognised across episodes.** The assessment also sees recent stored baselines of the risk (`max_earlier_baselines`): one of
-  the episode's that states the same cause is matched to it, and one that also explains this episode is weighed too. An
-  everyday cause that keeps coming back independently is a warning about the hypotheses it competes with. A baseline the
-  analyst rejected is not weighed again.
-- **Never against itself.** A baseline that states the hypothesis itself is not weighed against that hypothesis; it still is
-  against the others.
+- **Per risk.** A baseline is an everyday explanation which, if true, means that the observation does not lead to the risk. That
+  makes it an alternative to any hypothesis under the risk. (A trial that left the risk out produced explanations of why an
+  event happened, such as "the weather service issued a forecast"; they fitted perfectly and competed with nothing.)
+- **Updated only when needed.** Triage, which reads every episode anyway, says whether a baseline on file specifically explains it
+  (`covered_by`). Only when none does is `baselines.update` called, to add at most `max_baselines` entries. Triage sees the
+  hypotheses, so it decides only whether to update, never what is written.
+- **Without sight of any hypothesis.** The update sees the risk, the mission background, the original texts of the risk's recent
+  observations and its baselines, rejected ones marked. It sees no hypothesis, signal, remark or reason. The other layer keeps
+  the observations (`OperationalContext.observations`, from `Assessment.relevant_to`): signal summaries would not do, since
+  they were written with the hypotheses in view. An entry may explain several observations; a catch-all is not an entry.
+- **Weighed by every hypothesis alike.** The assessment rates how well the episode supports each baseline, once, and every
+  hypothesis it supports is compared with the same ratings. This step still sees the hypotheses. A well-fitting baseline is
+  never a reason to call a hypothesis weakened or unrelated.
+- **No way out.** A hypothesis cannot declare a baseline irrelevant. Only one with the same wording is not weighed against it.
 
-The baselines are independent of the analyst's thinking and of the layer's own hypotheses, not of the model: they share its
-blind spots.
+`Assessment.new_baselines` returns the additions, to be kept whether or not a hypothesis was supported.
+
+Limits. The baselines are independent of the analyst's thinking and of the layer's own hypotheses, not of the model: they share
+its blind spots. Which episodes count as relevant does depend a little on the hypotheses held. A baseline added later does not
+change the scores of earlier episodes. And the comparison is made episode by episode: a hypothesis that explains five
+observations is not yet compared with the one baseline that explains most of the five.
 
 ### 5.4 New hypotheses
 
-When the episode plausibly leads to an active risk and no stored primary hypothesis explains it, the layer articulates one, with its trajectory, weighed against the episode's baselines. It is a proposal; the other layer stores it with status `proposed` or discards it. Stored, it can be matched by later episodes — which is how a hypothesis no one stated accumulates support one episode at a time.
+When the episode plausibly leads to an active risk and no stored primary hypothesis explains it, the layer articulates one, with its trajectory, weighed against the risk's baselines. It is a proposal; the other layer stores it with status `proposed` or discards it. Stored, it can be matched by later episodes — which is how a hypothesis no one stated accumulates support one episode at a time.
 
 ### 5.5 Combination across episodes
 
