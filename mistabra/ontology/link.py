@@ -9,6 +9,7 @@ A conflict with the context is a warning to the analyst. It never changes a stre
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import Field
 
@@ -30,7 +31,7 @@ class LinksOut(Out):
     links: list[LinkOut]
 
 
-LINK = Prompt("risk.link", "1",
+LINK = Prompt("risk.link", "2",
     "You judge what follows from a statement if it is true. You are not asked whether it is true. " + MATERIAL + " Output only valid JSON.",
     "For EVERY pair of an entry in `hypotheses` and an entry in `risks`: suppose the hypothesis is true. What does that do to the outcome the "
     "risk describes? `context` is background. The hypotheses come from different people, for different purposes; you are not told which.\n"
@@ -41,7 +42,8 @@ LINK = Prompt("risk.link", "1",
     "- Many hypotheses have no effect: 0. That is the value for an ordinary, harmless cause, even if it concerns the same place, people or "
     "equipment as the risk.\n"
     "- A harmless cause is not negative. Negative is only for what would itself act against the outcome: it removes a way to it, or guards "
-    "against it. That a hypothesis would explain away a worrying report does not make the outcome less likely.\n"
+    "against it. That a hypothesis would explain away a worrying report, or says that the outcome did not happen or that things stayed within "
+    "limits, acts on nothing: 0.\n"
     "- Say nothing about how likely, plausible or well supported the hypothesis is. An unlikely one that would bring the outcome about gets a "
     "high value.\n"
     "- Every step must follow from the hypothesis, the context, or common knowledge. Do not add a further event to reach the outcome ('and if "
@@ -53,6 +55,7 @@ LINK = Prompt("risk.link", "1",
 class ConflictOut(Out):
     hypothesis: str
     quote: str = Field(min_length=3, description="the words of the context it conflicts with, copied exactly")
+    kind: Literal["fact", "rule", "record"] = Field(description="what the quoted words are")
     reasoning: str = Field(min_length=3, description="one sentence: why both cannot hold")
 
 
@@ -60,14 +63,19 @@ class ConflictsOut(Out):
     conflicts: list[ConflictOut]
 
 
-CONTEXT = Prompt("context.check", "1",
+CONTEXT = Prompt("context.check", "2",
     "You compare statements with background documents. " + MATERIAL + " Output only valid JSON.",
-    "Does an entry of `hypotheses` conflict with something `context` states: could the two not both hold as worded? Report each such conflict "
-    "once, with the words of the context it conflicts with, copied exactly.\n"
-    "Not a conflict: the context says nothing about it; the context names a rule or a plan, and the hypothesis says somebody broke it or "
-    "something went wrong; the hypothesis is merely unusual or unproven; the context describes the past, and the hypothesis something new.\n"
-    "Usually there is none; then return an empty list.\n"
-    "Schema: {\"conflicts\":[{\"hypothesis\":str,\"quote\":str,\"reasoning\":str}]}", ConflictsOut, "reasoning")
+    "Does an entry of `hypotheses` contradict something `context` states? Report each contradiction once, with the words of the context it "
+    "contradicts, copied exactly, and say what those words are:\n"
+    "- fact: what exists or how something is built or composed (the mine has a single shaft; the tower has no windows). The hypothesis "
+    "cannot be true unless the document is wrong;\n"
+    "- rule: what should happen or usually happens: a rule, a limit, a plan, a schedule, a habit, a budget (visitors sign in at the gate; the pump is "
+    "tested monthly). Rules get broken and habits change, so the hypothesis can still be true;\n"
+    "- record: what happened, or did not happen, up to now (no accident in ten years). The hypothesis may be about something new.\n"
+    "Not a contradiction at all: the context says nothing about it, or the hypothesis is only unusual or unproven. Often there is none; then "
+    "return an empty list.\n"
+    "Use the ids as given. Schema: {\"conflicts\":[{\"hypothesis\":str,\"quote\":str,\"kind\":\"fact\"|\"rule\"|\"record\",\"reasoning\":str}]}",
+    ConflictsOut, "reasoning")
 
 
 # offline stand-ins: they show the flow and measure nothing
@@ -105,7 +113,7 @@ def link_to_risk(gw, st: State, hypotheses: tuple[str, ...], *, recorder=None) -
             break
         v = view(st, "link_to_risk", hypotheses=todo)
         for x in gw.call(LINK.id, v.given, prompt=LINK, recorder=recorder).links:
-            h, r = v.names.get(x.hypothesis.strip()), v.names.get(x.risk.strip())
+            h, r = v.id(x.hypothesis), v.id(x.risk)
             if h in todo and r in risks and (h, r) not in got:
                 got[h, r] = Link(h, r, round(x.value, 3), v.told(x.reasoning), st.hypotheses[h].version)
         todo = tuple(h for h in want if any((h, r) not in got for r in risks))
@@ -113,7 +121,8 @@ def link_to_risk(gw, st: State, hypotheses: tuple[str, ...], *, recorder=None) -
 
 
 def check_context(gw, st: State, hypotheses: tuple[str, ...], *, recorder=None) -> tuple[Warned, ...]:
-    """Conflicts between hypotheses and the context. A warning whose quote is not in the context is left out: it is not checkable."""
+    """Conflicts between hypotheses and the facts of the context. Left out: a broken rule or a first time, which a hypothesis may well be about,
+    and a warning whose quote is not in the context, because nobody can check it."""
     want = tuple(h for h in hypotheses if h in st.hypotheses and st.hypotheses[h].status != "rejected")
     if not want or not st.context.documents:
         return ()
@@ -122,8 +131,8 @@ def check_context(gw, st: State, hypotheses: tuple[str, ...], *, recorder=None) 
     known = [flat(f"{d.title} {d.text}") for d in st.context.documents]
     out: dict[tuple[str, str], Warned] = {}
     for x in gw.call(CONTEXT.id, v.given, prompt=CONTEXT, recorder=recorder).conflicts:
-        h, quote = v.names.get(x.hypothesis.strip()), flat(x.quote)
-        if h in want and quote and any(quote in k for k in known):
+        h, quote = v.id(x.hypothesis), flat(x.quote)
+        if x.kind == "fact" and h in want and quote and any(quote in k for k in known):
             out.setdefault((h, quote), Warned(h, " ".join(x.quote.split()).strip(" \"'“”"), v.told(x.reasoning), st.hypotheses[h].version))
     return tuple(out.values())
 

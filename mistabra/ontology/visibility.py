@@ -31,7 +31,7 @@ def _a(title, when, reads, writes, hidden=""):
 # type: which hypotheses are working and which are baselines. analyst: who raised or reviewed something, and their remarks.
 ACTIONS: dict[str, Action] = {
     "derive_risks": _a("Derive risks", "the context is new or changed", "context", "risk"),
-    "select": _a("Select relevant observations", "an observation arrives", "risk observations working", "relevant or not", "analyst"),
+    "select": _a("Select relevant observations", "an observation arrives", "context risk observations working", "relevant or not", "analyst"),
     "generate_baselines": _a("Generate baseline hypotheses", "an observation is relevant and no baseline accounts for it",
                              "context risk observations baselines", "hypothesis", "working supports leads_to analyst"),
     "generate_working": _a("Generate working hypotheses", "an observation is relevant", "context risk observations working", "hypothesis",
@@ -51,6 +51,15 @@ class View:
     """`given` is what the action sees. `names` turns its neutral ids back into the real ones; it is never shown to the action."""
     given: dict
     names: dict[str, str]
+
+    def id(self, answer: str) -> str | None:
+        """The real id for what the model answered: a neutral id, or, as some models do, the text itself."""
+        x = answer.strip()
+        if x in self.names:
+            return self.names[x]
+        same = [i["id"] for key in ("hypotheses", "risks", "new_observations", "earlier_observations") for i in self.given.get(key, ())
+                if i["text"].strip() == x]
+        return self.names[same[0]] if len(same) == 1 else None
 
     def told(self, text: str) -> str:
         """The text with the real ids. What is kept for people names things as the journal does."""

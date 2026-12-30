@@ -30,6 +30,7 @@ ONE_CAUSE = (
 
 
 class BaselineOut(Out):
+    worry: str = Field(min_length=3, description="what in the observation could matter to the risk")
     text: str = Field(min_length=8, description="one everyday cause, one sentence")
     ordinary_outcome: str = Field(min_length=2, description="how it ordinarily ends, a few words")
 
@@ -47,23 +48,27 @@ class WorkingsOut(Out):
     hypotheses: list[WorkingOut]
 
 
-BASELINES = Prompt("hypotheses.everyday", "1",
+BASELINES = Prompt("hypotheses.everyday", "2",
     "You know how everyday work, places and equipment behave, and you explain short reports about them. " + MATERIAL + " Output only valid JSON.",
     "You keep a list of everyday explanations. `risk` is an outcome somebody watches for (or, if its kind is objective, hopes for). "
     "`new_observations` are not yet explained by any entry in `hypotheses`, the list so far. `earlier_observations` came before. `context` is "
-    "background. Which ordinary explanation of the new observation would mean that it has nothing to do with the risk? Give at most "
-    f"{MOST}, the most likely first; one is often enough.\n"
-    "Each one:\n" + ONE_CAUSE +
-    "- is something specific and ordinary at work: a routine, a role, a schedule, a habit of the equipment, a usual quantity, a coincidence of "
-    "two ordinary things. For 'the lift stopped twice on Monday morning': 'the weekly lift inspection takes place on Monday mornings';\n"
-    "- if true, leaves the risk as it was. A fault or mistake that would itself bring the risk about does not belong here;\n"
-    "- says why the thing itself happened. It does not restate it ('the service issued a forecast'), deny it ('nothing will happen'), or explain "
-    "why somebody reported it. A mistake in a record or a reading is an explanation only when an observation gives a sign of one;\n"
-    "- keeps the reassurance out of the text: how it ends belongs in ordinary_outcome;\n"
-    "- where it honestly can, also explains earlier observations: one everyday cause behind several is worth more than one for each. Never "
-    "stretch it for that.\n"
-    "If nothing honest can be added, return an empty list.\n"
-    "Schema: {\"hypotheses\":[{\"text\":str,\"ordinary_outcome\":str}]}", BaselinesOut, "reasoning")
+    f"background. Give at most {MOST} everyday explanations of the new observation, the most likely first; one is often enough. For each, in this order:\n"
+    "worry: what in the new observation could matter to the risk, in a few words.\n"
+    "text: an ordinary cause of what was observed under which that worry has no ground. For 'the lift stopped twice on Monday morning', with "
+    "the worry that it is failing: 'the lift is stopped for its weekly inspection on Monday mornings'. The text:\n" + ONE_CAUSE +
+    "- is something specific and ordinary at work: a routine, a role, a schedule, a habit of the equipment, a usual quantity, a coincidence. "
+    "Such a routine may be conjectured, without invented names, dates or figures;\n"
+    "- says why the thing itself happened. It does not restate it ('the service issued a forecast'), or explain why somebody reported it. A "
+    "mistake in a record or a reading is an explanation only when an observation gives a sign of one;\n"
+    "- never mentions the outcome or the worry, not even to deny them: nothing like 'unrelated to any fault', 'within safe limits', 'harmless', "
+    "'without consequences';\n"
+    "- is not a cause that would itself bring the outcome about, make it more likely, or explain how it came about. Such a cause belongs "
+    "elsewhere;\n"
+    "- where it honestly can, also explains earlier observations. Never stretch it for that.\n"
+    "ordinary_outcome: how it ordinarily ends, a few words.\n"
+    "Some observations have no such explanation: they report the outcome itself, narrow down its cause, or are bad news whatever their reason. "
+    "Then return an empty list.\n"
+    "Schema: {\"hypotheses\":[{\"worry\":str,\"text\":str,\"ordinary_outcome\":str}]}", BaselinesOut, "reasoning")
 
 WORKING = Prompt("hypotheses.working", "1",
     "You are a careful analyst. You look for causes that others have not thought of yet, and you say plainly what is conjecture. " + MATERIAL
@@ -104,7 +109,7 @@ SAME = Prompt("hypotheses.same", "1",
 
 # ---------------------------------------------------------------- offline stand-ins: they show the flow and measure nothing
 register_fake(BASELINES.id, lambda d: {"hypotheses": [
-    {"text": f"A usual routine explains this: {o['text'][:60].rstrip('.')}", "ordinary_outcome": "nothing follows"} for o in d["new_observations"][:1]]})
+    {"worry": "words in common with the risk", "text": f"A usual routine explains this: {o['text'][:60].rstrip('.')}", "ordinary_outcome": "nothing follows"} for o in d["new_observations"][:1]]})
 register_fake(WORKING.id, lambda d: {"hypotheses": [
     {"reasoning": "words in common with the risk", "text": t} for t in [claim_for(d["new_observations"][0]["text"], d["risk"]["text"])]
     if t not in {h["text"] for h in d["hypotheses"]}]})
@@ -166,7 +171,8 @@ def without_repeats(gw, st: State, drafts: tuple[Draft, ...], *, recorder=None) 
     ids = {f"h{n}": h.id for n, h in enumerate(sorted(st.hypotheses.values(), key=lambda h: _plain(h.text)), 1)}
     out = gw.call(SAME.id, {"new": [{"id": f"n{k}", "text": d.text} for k, d in enumerate(kept, 1)],
                             "others": [{"id": k, "text": st.hypotheses[h].text} for k, h in ids.items()]}, prompt=SAME, recorder=recorder)
-    pos = {f"n{k}": k - 1 for k in range(1, len(kept) + 1)}
+    pos = {f"n{k}": k - 1 for k in range(1, len(kept) + 1)} | {d.text: k for k, d in enumerate(kept)}      # some models answer with the text
+    ids |= {h.text: h.id for h in st.hypotheses.values()}
     gone: set[int] = set()
     for p in out.same:                     # first what repeats an existing hypothesis, then what repeats another draft
         k, h = pos.get(p.new.strip()), ids.get(p.other.strip())

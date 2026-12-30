@@ -124,7 +124,7 @@ def assess_support(gw, st: State, new: tuple[str, ...], hypotheses: tuple[str, .
             break
         v = view(st, "assess_support", new=tuple(new), hypotheses=todo, reverse=reverse, earlier=gw.settings.max_earlier)
         out = gw.call(SUPPORT.id, v.given, prompt=SUPPORT, recorder=recorder)
-        real = lambda x: v.names.get(x.strip())
+        real = v.id
         for p in out.alone:
             o, h = real(p.observation), real(p.hypothesis)
             if o in new and h in todo and (o, h) not in alone:

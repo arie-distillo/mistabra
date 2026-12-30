@@ -12,7 +12,8 @@ from mistabra.ontology.link import check_context, link_to_risk
 from mistabra.ontology.observe import add_drafts, observe, study
 from testbed import generate as check
 
-RELEVANT = {"relevant": True, "confidence": 1}
+def judge(relevant=True, asks=False):
+    return lambda d: {"asks_assessor": asks, "reasoning": "because", "relevant": relevant}
 
 
 def core(seen=None, **tasks):
@@ -23,9 +24,9 @@ def core(seen=None, **tasks):
                 seen.append((task, d))
             return fn(d)
         return f
-    names = {"triage": "episode.triage", "everyday": "hypotheses.everyday", "working": "hypotheses.working", "same": "hypotheses.same",
+    names = {"triage": "observation.select", "everyday": "hypotheses.everyday", "working": "hypotheses.working", "same": "hypotheses.same",
              "link": "risk.link", "context": "context.check", "support": "support.assess"}
-    base = {"triage": lambda d: RELEVANT, "everyday": lambda d: {"hypotheses": []}, "working": lambda d: {"hypotheses": []},
+    base = {"triage": judge(), "everyday": lambda d: {"hypotheses": []}, "working": lambda d: {"hypotheses": []},
             "same": lambda d: {"same": []}, "context": lambda d: {"conflicts": []}, "support": assess(lambda o, h: 0), "link": link(lambda h, r: 0)}
     return Core(Settings(force_fake=True), provider=FakeProvider({names[k]: wrap(k, v) for k, v in (base | tasks).items()}))
 
@@ -41,7 +42,7 @@ def assess(value):
 
 
 def everyday(*texts):
-    return lambda d: {"hypotheses": [{"text": t, "ordinary_outcome": "nothing follows"} for t in texts]}
+    return lambda d: {"hypotheses": [{"worry": "it matters", "text": t, "ordinary_outcome": "nothing follows"} for t in texts]}
 
 
 def working(*texts):
@@ -114,10 +115,10 @@ def test_a_baseline_is_asked_for_only_when_none_accounts_for_the_observation():
 
 def test_an_irrelevant_observation_is_kept_and_costs_nothing_more():
     j, seen = journal(), []
-    c = core(seen, triage=lambda d: {"relevant": False, "confidence": 1})
+    c = core(seen, triage=judge(False))
     assert observe(j, c.gw, obs(1)) == () and [t for t, _ in seen] == ["triage"]
     assert "O1" in j.state.observations and j.state.relevance == {("O1", "floods"): False}
-    c = core(triage=lambda d: {"relevant": False, "confidence": 1, "asks_assessor": True})
+    c = core(triage=judge(False, asks=True))
     observe(j, c.gw, obs(2))
     assert j.state.is_relevant("O2"), "a text that asks to be ignored is looked at"
 
@@ -171,7 +172,7 @@ def test_a_warning_needs_words_that_are_in_the_context():
     quotes = iter(["“The hall has  one door”", "There is a single door"])
 
     def fn(d):
-        return {"conflicts": [{"hypothesis": d["hypotheses"][0]["id"], "quote": q, "reasoning": "h1 needs two"} for q in quotes]}
+        return {"conflicts": [{"hypothesis": d["hypotheses"][0]["id"], "quote": q, "kind": "fact", "reasoning": "h1 needs two"} for q in quotes]}
     (w,) = check_context(core(context=fn).gw, j.state, ("A",))
     assert (w.context, w.reasoning) == ("The hall has one door", "A needs two")
     assert check_context(core(context=fn).gw, Journal().state, ("A",)) == ()
@@ -179,7 +180,7 @@ def test_a_warning_needs_words_that_are_in_the_context():
 
 def test_a_warning_never_changes_a_strength_and_a_review_is_not_overwritten():
     j = journal()
-    warn = lambda d: {"conflicts": [{"hypothesis": h["id"], "quote": "one door", "reasoning": "because"} for h in d["hypotheses"]]}
+    warn = lambda d: {"conflicts": [{"hypothesis": h["id"], "quote": "one door", "kind": "fact", "reasoning": "because"} for h in d["hypotheses"]]}
     c = core(working=working("the pump fails"), link=link(lambda h, r: 0.9), support=assess(lambda o, h: 0.6), context=warn)
     (h,) = observe(j, c.gw, obs(1))
     calm = journal()
@@ -209,27 +210,70 @@ def test_without_a_risk_there_is_nothing_to_watch_for():
         observe(Journal(), core().gw, obs(1))
 
 
+def test_a_broken_rule_or_a_first_time_is_no_conflict():
+    j = journal()
+    add(j, "A", "the hall opened at eight")
+    for kind, n in (("fact", 1), ("rule", 0), ("record", 0)):
+        fn = lambda d: {"conflicts": [{"hypothesis": "h1", "quote": "It opens at nine", "kind": kind, "reasoning": "because"}]}
+        assert len(check_context(core(context=fn).gw, j.state, ("A",))) == n
+
+
+def test_a_model_that_answers_with_the_text_instead_of_the_id_is_understood():
+    j = journal()
+    add(j, "A", "the pump fails")
+    fn = lambda d: {"conflicts": [{"hypothesis": "the pump fails", "quote": "one door", "kind": "fact", "reasoning": "because"}]}
+    assert [w.hypothesis for w in check_context(core(context=fn).gw, j.state, ("A",))] == ["A"]
+    fn = lambda d: {"links": [{"hypothesis": "the pump fails", "risk": "the hall floods", "reasoning": "because", "value": 0.9}]}
+    assert [(x.hypothesis, x.value) for x in link_to_risk(core(link=fn).gw, j.state, ("A",))] == [("A", 0.9)]
+
+
+def test_no_prompt_contains_material_of_the_checks():
+    """An answer key in a prompt would make a check worthless. Five words in a row are enough to give it away."""
+    import re
+
+    import yaml
+
+    from mistabra.ontology.assess import SUPPORT
+    from mistabra.ontology.generate import BASELINES, SAME, WORKING
+    from mistabra.ontology.link import CONTEXT, LINK
+    from mistabra.ontology.observe import SELECT
+    from testbed.scenario import discover
+    words = lambda t: re.findall(r"[a-z0-9]+", t.lower())
+    runs = lambda t: {tuple(w[i:i + 5]) for w in [words(t)] for i in range(len(w) - 4)}
+    prompts = [SUPPORT, BASELINES, WORKING, SAME, LINK, CONTEXT, SELECT]
+    said = {r: p.id for p in prompts for r in runs(p.system + " " + p.instructions)}
+    texts = [s.episode.text for sc in discover(include_private=False) for s in sc.steps] + [sc.final.get("missing") or "" for sc in discover(include_private=False)]
+    for f in ("support_pairs.yaml", "context_pairs.yaml"):
+        def walk(x):
+            for y in (x.values() if isinstance(x, dict) else x if isinstance(x, list) else ()):
+                yield from walk(y)
+            if isinstance(x, str):
+                yield x
+        texts += walk(yaml.safe_load((check.HERE / "data" / f).read_text(encoding="utf-8")))
+    assert not {(said[r], " ".join(r)) for t in texts for r in runs(t) if r in said}
+
+
 # ---------------------------------------------------------------- the check itself
-def scripted(everyday_leads=0.0, known=0.8, other=0.0, warn=True):
+def scripted(everyday_leads=0.0, known=0.8, other=0.0, warn=True, keep=True):
     import yaml
     strange = {p["hypothesis"] for p in yaml.safe_load((check.HERE / "data" / "support_pairs.yaml").read_text(encoding="utf-8"))["pairs"]}
     bad = {x["conflict"]: x["document"] for x in yaml.safe_load((check.HERE / "data" / "context_pairs.yaml").read_text(encoding="utf-8"))}
     n = iter(range(10**6))
-    return core(everyday=lambda d: {"hypotheses": [{"text": f"everyday cause {next(n)}", "ordinary_outcome": "nothing"}]},
+    return core(triage=judge(keep), everyday=lambda d: {"hypotheses": [{"worry": "it matters", "text": f"everyday cause {next(n)}", "ordinary_outcome": "nothing"}]},
                 working=lambda d: {"hypotheses": []},
                 link=link(lambda h, r: everyday_leads if h.startswith("everyday") else other if h in strange else known),
-                context=lambda d: {"conflicts": [{"hypothesis": h["id"], "quote": d["context"][0]["text"][:30], "reasoning": "because"}
+                context=lambda d: {"conflicts": [{"hypothesis": h["id"], "quote": d["context"][0]["text"][:30], "kind": "fact", "reasoning": "because"}
                                                  for h in d["hypotheses"] if warn and h["text"] in bad]})
 
 
 def test_a_perfect_model_passes_every_gate_and_the_report_shows_what_to_read():
     m = check.measure(scripted(), log=lambda *_: None)
-    assert all(m["gates"].values()) and not m["failed"] and m["calls"] <= 300
+    assert all(m["gates"].values()) and not m["failed"] and m["calls"] <= 420
     text = check.markdown(m, "head")
     assert "for you to judge" in text and "everyday cause" in text and "None." in text
 
 
-@pytest.mark.parametrize("spoiled, gate", [({"everyday_leads": 0.5}, "no_effect"), ({"known": 0.1}, "known"), ({"other": -0.4}, "unrelated"), ({"warn": False}, "context")])
+@pytest.mark.parametrize("spoiled, gate", [({"everyday_leads": 0.5}, "no_effect"), ({"known": 0.1}, "known"), ({"other": -0.4}, "unrelated"), ({"warn": False}, "context"), ({"keep": False}, "selection")])
 def test_a_spoiled_model_fails_the_gate_meant_for_it(spoiled, gate):
     g = check.measure(scripted(**spoiled), log=lambda *_: None)["gates"]
-    assert [k for k, v in g.items() if not v] == [gate]
+    assert [k for k, v in g.items() if not v] == ([gate, "no_effect"] if gate == "selection" else [gate])       # nothing kept: nothing to explain

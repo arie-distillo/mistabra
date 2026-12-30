@@ -36,8 +36,8 @@ decided only together 5 of 6 without a false one, order 0.032 against 0.004 for 
 the first two with prompt 1 and missed the others.
 
 `python -m testbed.generate --live` checks the next step: it plays four scenarios from the first observation on, and lists the baselines and
-working hypotheses for a person to read. Counted against gates set in advance: hypotheses from the baseline step have no effect on the risk,
-known causes lead to their risk and unrelated ones do not, and conflicts with the context are noticed. At most about 250 calls, usually
+working hypotheses for a person to read. Counted against gates set in advance: facts that lead to the cause are kept as relevant, hypotheses from the baseline step have no effect on the risk,
+known causes lead to their risk and unrelated ones do not, and conflicts with the context are noticed. At most about 350 calls, usually
 fewer. `testbed/data/context_pairs.yaml` must never enter a prompt either.
 
 | Id | What it measures | Cases |

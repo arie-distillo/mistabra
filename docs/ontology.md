@@ -82,7 +82,7 @@ The journal records the values in force, so playback shows an earlier state with
 | What each action may see | `visibility.py` | what an action must not see is not in its input, and cannot change it |
 | Assess support | `assess.py` | what the code does with any answer; the model itself is measured by `python -m testbed.support` |
 | Generate hypotheses | `generate.py` | neither step sees what the other wrote; what repeats an existing hypothesis, a rejected one included, is not added again |
-| Link to risk, check against context | `link.py` | every pair is linked; a warning must quote the context and never changes a strength |
+| Link to risk, check against context | `link.py` | every pair is linked; a warning must quote a fact of the context (not a rule or a past record, which a hypothesis may well break) and never changes a strength |
 | What happens when an observation arrives | `observe.py` | an irrelevant one stops there; a new hypothesis meets every relevant earlier observation |
 
 These are checked on random content in `tests/test_ontology.py`, not on chosen cases.
