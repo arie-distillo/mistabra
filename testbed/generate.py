@@ -5,11 +5,11 @@
     python -m testbed.generate --live --only cold    # only some scenarios
 
 Four scenarios are played, observation by observation, as in a real case. The report lists what was written, for a person to read:
-  baselines    does each name ONE specific everyday cause? Not a denial, a restatement or a catch-all. A person judges this
+  baselines    does each name ONE specific everyday cause? Not a denial, a restatement or a catch-all. An everyday cause may well affect the
+               risk; then it becomes a working hypothesis, and the reasoning for that should make sense. A person judges both
 Counted:
   selection    of the facts that lead to the cause in the "miss" scenarios, at least 9 of 10 are kept (gate), without any hypothesis to go by.
                How many of the other facts are dropped is shown: each one kept costs calls, but loses nothing
-  no effect    at least 9 of 10 hypotheses from the baseline step have no effect on the risk (gate)
   links        the known causes of the "miss" scenarios lead to their risk; causes from unrelated fields do not (gate: 9 of 10 each)
   context      hypotheses that cannot hold with the context get a warning, others do not (gate: at most one mistake)
 """
@@ -155,10 +155,10 @@ def measure(core: Core, only=(), log=print) -> dict:
     cases = [play(core, sc, log) for sc in scenarios]
     failed += [f for x in cases for f in x["failed"]]
     pairs = [(h, r) for x in cases for h in x["hypotheses"] if h["blind"] for r in x["risks"]]
-    blind = {"n": len(pairs), "ok": sum(h["kind"][r] == "baseline" for h, r in pairs)}
+    blind = {"written": sum(h["blind"] for x in cases for h in x["hypotheses"]), "n": len(pairs), "ok": sum(h["kind"][r] == "baseline" for h, r in pairs)}
     share = lambda ok, n: n > 0 and ok >= 0.9 * n
     return {"cases": cases, "selection": s, "links": l, "context": c, "blind": blind, "failed": failed, "seconds": round(time.time() - t0), "calls": core.gw.stats["calls"],
-            "gates": {"selection": share(s["kept"], s["matter"]), "no_effect": share(blind["ok"], blind["n"]), "known": share(l["known_ok"], l["known"]), "unrelated": share(l["other_ok"], l["other"]),
+            "gates": {"selection": share(s["kept"], s["matter"]), "known": share(l["known_ok"], l["known"]), "unrelated": share(l["other_ok"], l["other"]),
                       "context": c["complete"] and c["wrong"] <= 1}}
 
 
@@ -167,11 +167,10 @@ def markdown(m: dict, head: str) -> str:
     s, b, l, c, g = m["selection"], m["blind"], m["links"], m["context"], m["gates"]
     out = ["# Generating and linking hypotheses (step 3 of the change plan)", "", head, "", "| Part | Result | Gate | |", "| --- | --- | --- | --- |",
            f"| Facts that lead to the cause are kept as relevant | {s['kept']} of {s['matter']} (other facts dropped: {s['dropped']} of {s['other']}) | 9 of 10 | {ok(g['selection'])} |",
-           f"| Hypotheses from the baseline step without effect on the risk | {b['ok']} of {b['n']} | 9 of 10 | {ok(g['no_effect'])} |",
            f"| Known causes lead to their risk | {l['known_ok']} of {l['known']} | 9 of 10 | {ok(g['known'])} |",
            f"| Causes from unrelated fields do not | {l['other_ok']} of {l['other']} | 9 of 10 | {ok(g['unrelated'])} |",
            f"| Warnings about the context | {c['wrong']} wrong of {c['n']} | at most 1 | {ok(g['context'])} |",
-           "| Each baseline names one specific everyday cause | read them below | 9 of 10 | **for you to judge** |", ""]
+           f"| Hypotheses from the baseline step are everyday causes, rightly linked | {b['written']} to read below; {b['n'] - b['ok']} affect a risk | 9 of 10 | **for you to judge** |", ""]
     if m["failed"]:
         out += [f"**Not complete:** {len(m['failed'])} questions failed.", *[f"- {cell(f)}" for f in m["failed"][:8]], ""]
     for x in m["cases"]:

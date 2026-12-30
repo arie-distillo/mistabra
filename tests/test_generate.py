@@ -26,7 +26,7 @@ def core(seen=None, **tasks):
         return f
     names = {"triage": "observation.select", "everyday": "hypotheses.everyday", "working": "hypotheses.working", "same": "hypotheses.same",
              "link": "risk.link", "context": "context.check", "support": "support.assess"}
-    base = {"triage": judge(), "everyday": lambda d: {"hypotheses": []}, "working": lambda d: {"hypotheses": []},
+    base = {"triage": judge(), "everyday": lambda d: {"observed": "event", "hypotheses": []}, "working": lambda d: {"hypotheses": []},
             "same": lambda d: {"same": []}, "context": lambda d: {"conflicts": []}, "support": assess(lambda o, h: 0), "link": link(lambda h, r: 0)}
     return Core(Settings(force_fake=True), provider=FakeProvider({names[k]: wrap(k, v) for k, v in (base | tasks).items()}))
 
@@ -42,7 +42,7 @@ def assess(value):
 
 
 def everyday(*texts):
-    return lambda d: {"hypotheses": [{"worry": "it matters", "text": t, "ordinary_outcome": "nothing follows"} for t in texts]}
+    return lambda d: {"observed": "event", "hypotheses": [{"worry": "it matters", "text": t, "ordinary_outcome": "nothing follows"} for t in texts]}
 
 
 def working(*texts):
@@ -111,6 +111,12 @@ def test_a_baseline_is_asked_for_only_when_none_accounts_for_the_observation():
         observe(j, c.gw, obs(n))
     asked = [d["new_observations"][0]["text"] for t, d in seen if t == "everyday"]
     assert asked == ["report number 1", "report number 3"]
+
+
+def test_good_news_and_the_outcome_itself_get_no_everyday_explanation():
+    for kind, n in (("event", 1), ("reassuring", 0), ("outcome", 0)):
+        fn = lambda d: {"observed": kind, "hypotheses": [{"worry": "it matters", "text": "the floor is mopped at noon", "ordinary_outcome": "nothing"}]}
+        assert len(observe(journal(), core(everyday=fn).gw, obs(1))) == n
 
 
 def test_an_irrelevant_observation_is_kept_and_costs_nothing_more():
@@ -259,7 +265,7 @@ def scripted(everyday_leads=0.0, known=0.8, other=0.0, warn=True, keep=True):
     strange = {p["hypothesis"] for p in yaml.safe_load((check.HERE / "data" / "support_pairs.yaml").read_text(encoding="utf-8"))["pairs"]}
     bad = {x["conflict"]: x["document"] for x in yaml.safe_load((check.HERE / "data" / "context_pairs.yaml").read_text(encoding="utf-8"))}
     n = iter(range(10**6))
-    return core(triage=judge(keep), everyday=lambda d: {"hypotheses": [{"worry": "it matters", "text": f"everyday cause {next(n)}", "ordinary_outcome": "nothing"}]},
+    return core(triage=judge(keep), everyday=lambda d: {"observed": "event", "hypotheses": [{"worry": "it matters", "text": f"everyday cause {next(n)}", "ordinary_outcome": "nothing"}]},
                 working=lambda d: {"hypotheses": []},
                 link=link(lambda h, r: everyday_leads if h.startswith("everyday") else other if h in strange else known),
                 context=lambda d: {"conflicts": [{"hypothesis": h["id"], "quote": d["context"][0]["text"][:30], "kind": "fact", "reasoning": "because"}
@@ -273,7 +279,7 @@ def test_a_perfect_model_passes_every_gate_and_the_report_shows_what_to_read():
     assert "for you to judge" in text and "everyday cause" in text and "None." in text
 
 
-@pytest.mark.parametrize("spoiled, gate", [({"everyday_leads": 0.5}, "no_effect"), ({"known": 0.1}, "known"), ({"other": -0.4}, "unrelated"), ({"warn": False}, "context"), ({"keep": False}, "selection")])
+@pytest.mark.parametrize("spoiled, gate", [({"known": 0.1}, "known"), ({"other": -0.4}, "unrelated"), ({"warn": False}, "context"), ({"keep": False}, "selection")])
 def test_a_spoiled_model_fails_the_gate_meant_for_it(spoiled, gate):
     g = check.measure(scripted(**spoiled), log=lambda *_: None)["gates"]
-    assert [k for k, v in g.items() if not v] == ([gate, "no_effect"] if gate == "selection" else [gate])       # nothing kept: nothing to explain
+    assert [k for k, v in g.items() if not v] == [gate]

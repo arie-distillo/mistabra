@@ -31,13 +31,13 @@ class LinksOut(Out):
     links: list[LinkOut]
 
 
-LINK = Prompt("risk.link", "2",
+LINK = Prompt("risk.link", "3",
     "You judge what follows from a statement if it is true. You are not asked whether it is true. " + MATERIAL + " Output only valid JSON.",
     "For EVERY pair of an entry in `hypotheses` and an entry in `risks`: suppose the hypothesis is true. What does that do to the outcome the "
     "risk describes? `context` is background. The hypotheses come from different people, for different purposes; you are not told which.\n"
     "- The scale: +0.9 it brings the outcome about, or is the outcome already under way; +0.6 it makes the outcome clearly more likely; +0.3 it "
-    "opens a way to it, but several other things must also happen; 0 the outcome is neither more nor less likely; -0.3 it makes the outcome "
-    "somewhat less likely; -0.6 clearly less likely; -0.9 it prevents it. Use values in between.\n"
+    "opens a way to it, but several other things must also happen; 0 the outcome is neither more nor less likely; -0.3 it closes "
+    "one of several ways to the outcome; -0.6 most of them; -0.9 it prevents the outcome however it might come about. Use values in between.\n"
     "- `kind` objective means the outcome is wanted. The scale is the same: + helps to bring the outcome about.\n"
     "- Many hypotheses have no effect: 0. That is the value for an ordinary, harmless cause, even if it concerns the same place, people or "
     "equipment as the risk.\n"
@@ -63,14 +63,14 @@ class ConflictsOut(Out):
     conflicts: list[ConflictOut]
 
 
-CONTEXT = Prompt("context.check", "2",
+CONTEXT = Prompt("context.check", "3",
     "You compare statements with background documents. " + MATERIAL + " Output only valid JSON.",
     "Does an entry of `hypotheses` contradict something `context` states? Report each contradiction once, with the words of the context it "
     "contradicts, copied exactly, and say what those words are:\n"
     "- fact: what exists or how something is built or composed (the mine has a single shaft; the tower has no windows). The hypothesis "
     "cannot be true unless the document is wrong;\n"
-    "- rule: what should happen or usually happens: a rule, a limit, a plan, a schedule, a habit, a budget (visitors sign in at the gate; the pump is "
-    "tested monthly). Rules get broken and habits change, so the hypothesis can still be true;\n"
+    "- rule: what should happen or usually happens: a rule, a limit, a permitted number, a plan, a schedule, a task somebody has, what a device does "
+    "when it works (visitors sign in at the gate; the pump is tested monthly; the lift takes at most eight people; the siren sounds at noon). Rules get broken and habits change, so the hypothesis can still be true;\n"
     "- record: what happened, or did not happen, up to now (no accident in ten years). The hypothesis may be about something new.\n"
     "Not a contradiction at all: the context says nothing about it, or the hypothesis is only unusual or unproven. Often there is none; then "
     "return an empty list.\n"

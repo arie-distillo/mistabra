@@ -9,6 +9,7 @@ hypothesis from the baseline step that turns out to lead to the risk becomes a w
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from pydantic import Field
 
@@ -36,6 +37,7 @@ class BaselineOut(Out):
 
 
 class BaselinesOut(Out):
+    observed: Literal["event", "reassuring", "outcome"] = Field(description="what the new observation is")
     hypotheses: list[BaselineOut]
 
 
@@ -48,11 +50,17 @@ class WorkingsOut(Out):
     hypotheses: list[WorkingOut]
 
 
-BASELINES = Prompt("hypotheses.everyday", "2",
+BASELINES = Prompt("hypotheses.everyday", "3",
     "You know how everyday work, places and equipment behave, and you explain short reports about them. " + MATERIAL + " Output only valid JSON.",
     "You keep a list of everyday explanations. `risk` is an outcome somebody watches for (or, if its kind is objective, hopes for). "
     "`new_observations` are not yet explained by any entry in `hypotheses`, the list so far. `earlier_observations` came before. `context` is "
-    f"background. Give at most {MOST} everyday explanations of the new observation, the most likely first; one is often enough. For each, in this order:\n"
+    "background.\n"
+    "observed, first: what the new observation is.\n"
+    "- event: something happened, was found, changed, was left undone or is expected, and it could be a step towards the risk;\n"
+    "- reassuring: it reports that something is in order, passed a test, or worked as it should;\n"
+    "- outcome: it reports the outcome itself, or who and what was affected by it and who and what was not.\n"
+    "Only an event needs an everyday explanation. For the other two, return an empty list.\n"
+    f"For an event, give at most {MOST} everyday explanations, the most likely first; one is often enough. For each, in this order:\n"
     "worry: what in the new observation could matter to the risk, in a few words.\n"
     "text: an ordinary cause of what was observed under which that worry has no ground. For 'the lift stopped twice on Monday morning', with "
     "the worry that it is failing: 'the lift is stopped for its weekly inspection on Monday mornings'. The text:\n" + ONE_CAUSE +
@@ -66,9 +74,8 @@ BASELINES = Prompt("hypotheses.everyday", "2",
     "elsewhere;\n"
     "- where it honestly can, also explains earlier observations. Never stretch it for that.\n"
     "ordinary_outcome: how it ordinarily ends, a few words.\n"
-    "Some observations have no such explanation: they report the outcome itself, narrow down its cause, or are bad news whatever their reason. "
-    "Then return an empty list.\n"
-    "Schema: {\"hypotheses\":[{\"worry\":str,\"text\":str,\"ordinary_outcome\":str}]}", BaselinesOut, "reasoning")
+    "If an event has no honest explanation of this kind, return an empty list.\n"
+    "Schema: {\"observed\":\"event\"|\"reassuring\"|\"outcome\",\"hypotheses\":[{\"worry\":str,\"text\":str,\"ordinary_outcome\":str}]}", BaselinesOut, "reasoning")
 
 WORKING = Prompt("hypotheses.working", "1",
     "You are a careful analyst. You look for causes that others have not thought of yet, and you say plainly what is conjecture. " + MATERIAL
@@ -108,7 +115,7 @@ SAME = Prompt("hypotheses.same", "1",
 
 
 # ---------------------------------------------------------------- offline stand-ins: they show the flow and measure nothing
-register_fake(BASELINES.id, lambda d: {"hypotheses": [
+register_fake(BASELINES.id, lambda d: {"observed": "event", "hypotheses": [
     {"worry": "words in common with the risk", "text": f"A usual routine explains this: {o['text'][:60].rstrip('.')}", "ordinary_outcome": "nothing follows"} for o in d["new_observations"][:1]]})
 register_fake(WORKING.id, lambda d: {"hypotheses": [
     {"reasoning": "words in common with the risk", "text": t} for t in [claim_for(d["new_observations"][0]["text"], d["risk"]["text"])]
@@ -138,6 +145,8 @@ def needs_baseline(st: State, risk: str, observation: str) -> bool:
 def generate_baselines(gw, st: State, risk: str, new: tuple[str, ...], *, recorder=None) -> tuple[Draft, ...]:
     v = view(st, "generate_baselines", risk=risk, new=tuple(new), earlier=gw.settings.max_earlier)
     out = gw.call(BASELINES.id, v.given, prompt=BASELINES, recorder=recorder)
+    if out.observed != "event":            # good news and the outcome itself have nothing to explain away: what is written then only repeats them
+        return ()
     return tuple(Draft(v.told(h.text), f"an everyday explanation of {', '.join(new)}; it ordinarily ends in: {h.ordinary_outcome.strip()}", True)
                  for h in out.hypotheses[:MOST])
 
