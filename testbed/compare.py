@@ -36,6 +36,7 @@ from .generate import CHAIN_FACTS, CHAIN_WORDS, case
 from .harness import run_scenario
 from .metrics import from_analyst
 from .scenario import Scenario, discover
+from .verdict import verdict, with_verdict
 
 HERE = Path(__file__).resolve().parent
 CAUSES = ("cold_store_chain", "miss_09", "miss_13", "miss_17")
@@ -310,7 +311,7 @@ def main(argv=None) -> int:
     m = {"model": s.model if a.live else "offline", **measure(s, work, a.only, a.jobs, earlier=earlier)}
     reports.mkdir(exist_ok=True)
     text = markdown(m, f"mistabra {mistabra.__version__}, model `{s.model if a.live else 'offline stand-in'}`, {m['seconds']} s. One run.", s.model if a.live else "")
-    (reports / f"{stamp}-compare.md").write_text(text, encoding="utf-8")
+    (reports / f"{stamp}-compare.md").write_text(with_verdict(text), encoding="utf-8")
     (reports / f"{stamp}-compare.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     if a.live:                             # every question and answer, for finding out why
         with gzip.open(reports / f"{stamp}-compare-calls.jsonl.gz", "wt", encoding="utf-8") as f:
@@ -319,7 +320,7 @@ def main(argv=None) -> int:
                     c = json.loads(line)
                     if not c["cached"]:
                         f.write(json.dumps({"run": p.name.removesuffix("-calls.jsonl"), **c}, ensure_ascii=False) + "\n")
-    print(text[:text.index("## Missing causes")] + f"\nReport: {reports / f'{stamp}-compare.md'}")
+    print(text[:text.index("## Missing causes")] + f"\nReport: {reports / f'{stamp}-compare.md'}\n\n{verdict(text)}")
     return 0
 
 

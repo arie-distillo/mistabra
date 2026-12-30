@@ -34,6 +34,7 @@ from mistabra.ontology.link import check_context, link_to_risk
 from mistabra.ontology.observe import observe, select
 
 from .scenario import discover
+from .verdict import verdict, with_verdict
 
 HERE = Path(__file__).resolve().parent
 DEFAULT = ("cold_store_chain", "miss_05", "flood_conjunction", "noise_drift")
@@ -260,9 +261,9 @@ def main(argv=None) -> int:
         raise SystemExit("--live needs a configured model (MISTABRA_* variables or .env)")
     m = measure(Core(s), a.only)
     text = markdown(m, f"mistabra {mistabra.__version__}, model `{s.model if a.live else 'offline stand-in'}`, {m['calls']} calls, {m['seconds']} s.")
-    (reports / f"{stamp}-generate.md").write_text(text, encoding="utf-8")
+    (reports / f"{stamp}-generate.md").write_text(with_verdict(text), encoding="utf-8")
     (reports / f"{stamp}-generate.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(text + f"\nReport: {reports / f'{stamp}-generate.md'}")
+    print(text + f"\nReport: {reports / f'{stamp}-generate.md'}\n\n{verdict(text)}")
     return 0
 
 

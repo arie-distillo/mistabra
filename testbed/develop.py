@@ -29,6 +29,7 @@ from mistabra.ontology.observe import look_again
 
 from .generate import _each, case
 from .scenario import discover
+from .verdict import verdict, with_verdict
 
 HERE = Path(__file__).resolve().parent
 
@@ -123,9 +124,9 @@ def main(argv=None) -> int:
         raise SystemExit("--live needs a configured model (MISTABRA_* variables or .env)")
     m = measure(Core(s))
     text = markdown(m, f"mistabra {mistabra.__version__}, model `{s.model if a.live else 'offline stand-in'}`, {m['calls']} calls, {m['seconds']} s.")
-    (reports / f"{stamp}-develop.md").write_text(text, encoding="utf-8")
+    (reports / f"{stamp}-develop.md").write_text(with_verdict(text), encoding="utf-8")
     (reports / f"{stamp}-develop.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(text + f"\nReport: {reports / f'{stamp}-develop.md'}")
+    print(text + f"\nReport: {reports / f'{stamp}-develop.md'}\n\n{verdict(text)}")
     return 0
 
 

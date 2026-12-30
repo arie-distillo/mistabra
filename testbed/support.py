@@ -33,6 +33,7 @@ from mistabra.ontology.state import State
 
 from .properties import _again, _explanations, sample
 from .scenario import discover
+from .verdict import verdict, with_verdict
 
 HERE = Path(__file__).resolve().parent
 DECISIVE = 0.5                          # a value this strong settles the matter one way
@@ -232,9 +233,9 @@ def main(argv=None) -> int:
         raise SystemExit("--live needs a configured model (MISTABRA_* variables or .env)")
     m = measure(Core(s), seed=a.seed)
     text = markdown(m, f"mistabra {mistabra.__version__}, model `{s.model if a.live else 'offline stand-in'}`, {m['calls']} calls, {m['seconds']} s.")
-    (reports / f"{stamp}-support.md").write_text(text, encoding="utf-8")
+    (reports / f"{stamp}-support.md").write_text(with_verdict(text), encoding="utf-8")
     (reports / f"{stamp}-support.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(text + f"\nReport: {reports / f'{stamp}-support.md'}")
+    print(text + f"\nReport: {reports / f'{stamp}-support.md'}\n\n{verdict(text)}")
     return 0
 
 
