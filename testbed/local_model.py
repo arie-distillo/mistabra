@@ -129,13 +129,30 @@ def structured(b: Build, thinking: bool = False) -> str:
         return repr(e)
 
 
+def running(group: int) -> bool:
+    """Whether a process of this group still runs. One that has ended but was not collected yet holds nothing and does not count."""
+    out = subprocess.run(["ps", "-A", "-o", "pgid=,stat="], capture_output=True, text=True).stdout
+    return any(x.split()[0] == str(group) and not x.split()[1].startswith("Z") for x in out.splitlines() if len(x.split()) == 2)
+
+
 def stop(p: subprocess.Popen) -> None:
-    """Stop the server with the processes it started, so that the GPU memory is free again."""
-    try:
-        os.killpg(p.pid, signal.SIGTERM)
-        p.wait(60)
-    except (ProcessLookupError, subprocess.TimeoutExpired):
-        p.kill()
+    """Stop the server with the processes it started, so that the GPU memory is free again. One that does not leave when asked is ended."""
+    for sig, tries in ((signal.SIGTERM, 60), (signal.SIGKILL, 20)):
+        try:
+            os.killpg(p.pid, sig)                 # the server leads a group of its own: nothing else is in it
+        except ProcessLookupError:
+            break
+        for _ in range(tries):
+            p.poll()
+            if not running(p.pid):
+                return
+            time.sleep(0.5)
+    p.poll()
+
+
+def last_line(log: Path) -> str:
+    lines = [x.strip() for x in log.read_text(errors="replace").replace("\r", "\n").splitlines() if x.strip()]
+    return lines[-1][:220] if lines else "(its log is still empty)"
 
 
 def cause(lines: list[str]) -> list[str]:
@@ -166,13 +183,17 @@ def serve(b: Build, *, thinking: bool = False, vllm: str = "vllm", log: Path = P
         say(f"{what} From its log:\n" + "\n".join(why[-8:]))
         say(f"Trying {b.fallback.model} instead. (The log of the first try is in {kept}.)")
         return serve(b.fallback, thinking=thinking, vllm=vllm, log=log, wait=wait, say=say)
-    while not answers():
-        if p.poll() is not None or time.time() - t0 > wait:
-            return give_up(f"{b.model} did not start.")
-        if time.time() - last > 60:
-            last = time.time()
-            say(f"  still starting ({int((last - t0) / 60)} min)")
-        time.sleep(2)
+    try:
+        while not answers():
+            if p.poll() is not None or time.time() - t0 > wait:
+                return give_up(f"{b.model} did not start.")
+            if time.time() - last > 60:
+                last = time.time()
+                say(f"  still starting ({int((last - t0) / 60)} min): {last_line(log)}")
+            time.sleep(2)
+    except KeyboardInterrupt:                     # the cell was stopped: leave nothing behind that holds the GPU
+        stop(p)
+        raise
     if not sensible(b, thinking):
         return give_up(f"{b.model} started, but does not answer sensibly on this GPU.")
     if wrong := structured(b, thinking):

@@ -116,6 +116,23 @@ def test_a_server_that_refuses_structured_answers_is_noticed_at_the_start(vllm, 
     assert not lm.answers()
 
 
+def test_an_interrupted_start_leaves_nothing_running(tmp_path, monkeypatch):
+    slow = tmp_path / "vllm"
+    slow.write_text("#!/bin/sh\ntrap '' TERM\necho loading weights\nsleep 300 &\nwait\nsleep 300\n")       # does not leave when asked, and has a child
+    slow.chmod(0o755)
+    started, real, nap = [], lm.subprocess.Popen, lm.time.sleep
+    monkeypatch.setattr(lm.subprocess, "Popen", lambda *a, **k: started.append(real(*a, **k)) or started[-1])
+
+    def interrupted():
+        nap(0.5)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(lm, "answers", lambda: started and interrupted())
+    monkeypatch.setattr(lm.time, "sleep", lambda s: nap(0.02))
+    with pytest.raises(KeyboardInterrupt):
+        lm.serve(lm.Build("m", 1, 1000, 1), vllm=str(slow), log=tmp_path / "v.log", say=lambda *_: None)
+    assert lm.last_line(tmp_path / "v.log") == "loading weights" and not lm.running(started[0].pid)
+
+
 def test_the_notebook_is_valid_and_its_code_compiles():
     import ast
     import json
