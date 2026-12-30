@@ -288,3 +288,20 @@ def test_a_perfect_model_passes_every_gate_and_the_report_shows_what_to_read():
 def test_a_spoiled_model_fails_the_gate_meant_for_it(spoiled, gate):
     g = check.measure(scripted(**spoiled), log=lambda *_: None)["gates"]
     assert [k for k, v in g.items() if not v] == (["selection", "signals", "chain"] if gate == "selection" else [gate])       # nothing kept: nothing to join
+
+
+def test_an_observation_an_analyst_points_at_a_hypothesis_is_checked_without_raising_others():
+    j, seen = journal(), []
+    c = core(seen, triage=judge(False), working=working("something else"), link=link(lambda h, r: 0.9), support=assess(lambda o, h: 0.6))
+    j.add("hypothesis_added", by="maya", hypothesis={"id": "H1", "text": "the pump fails"})
+    study(j, c.gw, ("H1",))
+    observe(j, c.gw, obs(1), about=("H1",), by="maya")
+    asked = [t for t, _ in seen]
+    assert j.state.is_relevant("O1") and ("O1", "floods") in j.state.judged, "relevant because she says so, whatever the selection thinks"
+    assert j.state.side("H1").accounts_for == ("O1",) and "working" not in asked and "triage" not in asked
+    for kw in ({"about": ("H1",)}, {"about": ("H1",), "by": "mistabra"}):
+        with pytest.raises(ValueError, match="only a person"):
+            observe(j, c.gw, obs(2), **kw)
+    with pytest.raises(KeyError, match="H9"):
+        observe(j, c.gw, obs(2), about=("H9",), by="maya")
+    assert "O2" not in j.state.observations

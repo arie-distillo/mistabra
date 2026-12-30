@@ -131,6 +131,16 @@ def a1_score(results: list[ScenarioResult]) -> dict:
 
 
 # ---------------------------------------------------------------- A2
+def from_analyst(res: ScenarioResult, h: dict, hops: int = 0) -> bool:
+    """Not a new cause: the analyst's own hypothesis, a refinement of it, or a join of the analyst's hypotheses (and their refinements)."""
+    while (parent := res.hypotheses.get(h.get("refines") or "")) is not None and hops < 10:
+        h, hops = parent, hops + 1
+    if h["author"] == "analyst":
+        return True
+    js = [res.hypotheses[j] for j in h.get("joins") or [] if j in res.hypotheses]
+    return bool(js) and hops < 10 and all(from_analyst(res, j, hops + 1) for j in js)
+
+
 def a2_missing(results: list[ScenarioResult], established: float = 0.5, grade=None) -> dict:
     """`grade(expected, claims) -> ["same" | "partial" | "different", ...]`: meaning-based in live runs (testbed.grader),
     word overlap otherwise."""
@@ -143,19 +153,7 @@ def a2_missing(results: list[ScenarioResult], established: float = 0.5, grade=No
             targets = [t for t in [res.final.get("missing"), *res.final.get("alternatives", [])] if t]
             lam = [h for h in res.hypotheses.values() if h["author"] == "system" and h.get("status") != "superseded"]   # Mistabra's own, live
             if res.control:
-                # not a new cause: sharpening the analyst's own hypothesis (a refinement whose root is analyst-given), or a
-                # join of the analyst's hypotheses (and their refinements) into one chain (v0.7)
-                def root(h, hops=0):
-                    parent = res.hypotheses.get(h.get("refines") or "")
-                    return root(parent, hops + 1) if parent is not None and hops < 10 else h
-
-                def analysts(h, hops=0):
-                    r = root(h)
-                    if r["author"] == "analyst":
-                        return True
-                    js = [res.hypotheses[j] for j in r.get("joins") or [] if j in res.hypotheses]
-                    return bool(js) and hops < 10 and all(analysts(j, hops + 1) for j in js)
-                fa = [h for h in lam if (h["standing"] or 0) >= established and not analysts(h)]
+                fa = [h for h in lam if (h["standing"] or 0) >= established and not from_analyst(res, h)]
                 false_alarm.append(bool(fa))
                 if fa:
                     fails.append(f"{res.id} (control): a new hypothesis was established: {fa[0]['claim']}")

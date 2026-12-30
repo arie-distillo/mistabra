@@ -37,6 +37,8 @@ from .scenario import discover
 
 HERE = Path(__file__).resolve().parent
 DEFAULT = ("cold_store_chain", "miss_05", "flood_conjunction", "noise_drift")
+CHAIN_FACTS = {f"cold_store_chain-e{n}" for n in (3, 4, 6, 7)}         # the logger gap, the door, the compressor before the second gap, the alarm
+CHAIN_WORDS = ("door", "compressor", "logger")
 VAGUE = re.compile(r"\b(normal operations?|routine (activity|operations?)|usual (activity|business)|human error|some reason|or|unrelated|harmless|safe limits|normally|without consequences)\b", re.I)
 
 
@@ -183,13 +185,12 @@ def measure(core: Core, only=(), log=print) -> dict:
     pairs = [(h, r) for x in cases for h in x["hypotheses"] if h["blind"] for r in x["risks"]]
     blind = {"written": sum(h["blind"] for x in cases for h in x["hypotheses"]), "n": len(pairs), "ok": sum(h["kind"][r] == "baseline" for h, r in pairs)}
     cold = next((x for x in cases if x["id"] == "cold_store_chain"), None)
-    chain = {f"cold_store_chain-e{n}" for n in (3, 4, 6, 7)}         # the logger gap, the door, the compressor before the second gap, the alarm
     joined = {v["new"] for x in cases for v in x["moves"] if v["result"] == "done"}
     share = lambda ok, n: n > 0 and ok >= 0.9 * n
     return {"cases": cases, "selection": s, "links": l, "context": c, "blind": blind, "failed": failed, "seconds": round(time.time() - t0), "calls": core.gw.stats["calls"],
             "gates": {"selection": share(s["kept"], s["matter"]), "signals": share(s["strong_kept"], s["strong"]), "known": share(l["known_ok"], l["known"]), "unrelated": share(l["other_ok"], l["other"]),
                       "context": c["complete"] and c["wrong"] <= 1,
-                      **({"chain": any(h["id"] in joined and chain <= set(h["for"]) and all(w in h["text"].lower() for w in ("door", "compressor", "logger"))
+                      **({"chain": any(h["id"] in joined and CHAIN_FACTS <= set(h["for"]) and all(w in h["text"].lower() for w in CHAIN_WORDS)
                                             for h in cold["hypotheses"])} if cold else {})}}
 
 

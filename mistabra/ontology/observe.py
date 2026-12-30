@@ -172,16 +172,26 @@ def study(j: Journal, gw, hypotheses: tuple[str, ...], *, recorder=None) -> None
     assess_new(j, gw, hypotheses, recorder=recorder)
 
 
-def observe(j: Journal, gw, observation: Observation, *, recorder=None) -> tuple[str, ...]:
-    """Take in one observation. Returns the ids of the hypotheses it led to, those that still stand."""
+def observe(j: Journal, gw, observation: Observation, *, about: tuple[str, ...] = (), by: str | None = None, recorder=None) -> tuple[str, ...]:
+    """Take in one observation. Returns the ids of the hypotheses it led to, those that still stand.
+    `about`: hypotheses that a person (`by`) asks to have it checked against. Then it is relevant because they say so, and Mistabra answers
+    that question: it assesses, and looks for an everyday explanation to compare with, but raises no working hypotheses of its own."""
+    if about and (by is None or by == MISTABRA):
+        raise ValueError("only a person points at a hypothesis: say who, with `by`")
+    if gone := [h for h in about if h not in j.state.hypotheses]:
+        raise KeyError(f"no such hypothesis: {', '.join(gone)}")
     if not any(r.active for r in j.state.risks.values()):
         raise ValueError("there is no active risk or objective to watch for")
     o = observation.id
-    j.add("observation_added", by=MISTABRA, observation=observation)
+    j.add("observation_added", by=by or MISTABRA, observation=observation)
     risks = [r.id for r in j.state.risks.values() if r.active]
+    if about:
+        for r in [r for r in risks if any(j.state.kind(h, r) == "working" for h in about)] or risks:
+            j.add("relevance_set", by=by, observation=o, risk=r, relevant=True, why=f"to be checked against {', '.join(about)}")
+        risks = [r for r in risks if j.state.is_relevant(o, r)]
     with ThreadPoolExecutor(max(1, gw.settings.concurrency)) as ex:
         st = j.state
-        for r, (yes, why) in zip(risks, list(ex.map(lambda r: select(gw, st, o, r, recorder=recorder), risks))):
+        for r, (yes, why) in (() if about else zip(risks, list(ex.map(lambda r: select(gw, st, o, r, recorder=recorder), risks)))):
             j.add("relevance_set", by=MISTABRA, observation=o, risk=r, relevant=yes, why=why)
     relevant = [r for r in risks if j.state.is_relevant(o, r)]
     if not relevant:
@@ -190,11 +200,11 @@ def observe(j: Journal, gw, observation: Observation, *, recorder=None) -> tuple
         record(j, assess_support(gw, j.state, (o,), recorder=recorder))
     st = j.state
     with ThreadPoolExecutor(max(1, gw.settings.concurrency)) as ex:
-        jobs = [ex.submit(generate_working, gw, st, r, (o,), recorder=recorder) for r in relevant]
+        jobs = [] if about else [ex.submit(generate_working, gw, st, r, (o,), recorder=recorder) for r in relevant]
         jobs += [ex.submit(generate_baselines, gw, st, r, (o,), recorder=recorder) for r in relevant if needs_baseline(st, r, o)]
         drafts = [d for x in jobs for d in x.result()]
     ids = add_drafts(j, gw, drafts, recorder=recorder)
-    for r in relevant:
+    for r in () if about else relevant:
         if worth_developing(j.state, r, o):
             develop(j, gw, r, recorder=recorder)
     return tuple(h for h in ids if h in j.state.hypotheses)
