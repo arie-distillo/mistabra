@@ -12,7 +12,9 @@ import json, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 a = sys.argv
 if "broken" in a[2]:
-    sys.exit("ImportError: libcudart.so.13")
+    print("(EngineCore pid=1) ERROR [core.py:1] FileNotFoundError: No such file or directory: 'ninja'")
+    print("(APIServer pid=2) noise\\n" * 60)
+    sys.exit("(APIServer pid=2) RuntimeError: Engine core initialization failed. See root cause above.")
 model = a[a.index("--served-model-name") + 1]
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -57,6 +59,10 @@ def test_the_build_fits_the_gpu():
         with pytest.raises(SystemExit, match=say):
             lm.pick(gb)
     assert lm.pick(40, "some/other-model") == lm.Build("some/other-model", 38, 24576, 8)
+    for b in (t4, t4.fallback, lm.pick(15, "my/model")):
+        cmd = lm.command(b)
+        assert cmd[cmd.index("--attention-backend") + 1] == "TRITON_ATTN"
+    assert "--attention-backend" not in lm.command(lm.pick(40))
 
 
 def test_the_cache_cannot_mix_up_models_or_thinking():
@@ -86,7 +92,7 @@ def test_it_starts_answers_and_is_measured(vllm, tmp_path, monkeypatch):
 
 
 def test_a_server_that_stops_says_why(vllm, tmp_path):
-    with pytest.raises(SystemExit, match="libcudart"):
+    with pytest.raises(SystemExit, match="ninja"):
         lm.serve(lm.Build("broken/model", 1, 1000, 1), vllm=vllm, log=tmp_path / "v.log", wait=20, say=lambda *_: None)
 
 

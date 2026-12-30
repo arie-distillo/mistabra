@@ -33,15 +33,20 @@ class Build:
     context: int                                  # tokens per request, prompt and answer together
     parallel: int                                 # requests served at once
     memory: float = 0.92                          # share of the GPU memory vLLM may use
+    flags: tuple[str, ...] = ()                   # more vLLM flags this GPU needs
     fallback: "Build | None" = None               # tried when this one does not start or does not answer sensibly
 
+
+# A T4 is too old for FlashAttention, so vLLM would pick FlashInfer, which compiles its code on the machine when it starts and often fails at
+# that. Triton needs no such step. Eager mode skips one more compilation, for a little speed
+T4 = ("--attention-backend", "TRITON_ATTN", "--enforce-eager")
 
 # Qwen 3.5 27B is the model of the published measurements, so results stay comparable. Largest first.
 BUILDS = (Build("Qwen/Qwen3.5-27B-FP8", 75, 32768, 24), Build("Qwen/Qwen3.5-27B-FP8", 38, 24576, 8),
           Build("Qwen/Qwen3.5-27B-GPTQ-Int4", 22, 16384, 4),
           # a T4 (15 GB): smaller models, to try things out. Their results say little about the 27B model. The first is the stronger one; nobody
           # has reported it on a T4 yet. The second is known to run there
-          Build("apolo13x/Qwen3.5-9B-quantized.w4a16", 14, 16384, 4, 0.88, Build("Qwen/Qwen3-8B-AWQ", 14, 16384, 4, 0.88)))
+          Build("apolo13x/Qwen3.5-9B-quantized.w4a16", 14, 16384, 4, 0.88, T4, Build("Qwen/Qwen3-8B-AWQ", 14, 16384, 4, 0.88, T4)))
 
 
 def gpu() -> tuple[str, int]:
@@ -61,7 +66,7 @@ def pick(gb: int, model: str | None = None) -> Build:
     if fit is None:
         raise SystemExit(f"{f'This GPU has only {gb} GB' if gb else 'There is no GPU here (a TPU does not help: these builds need a GPU)'}. "
                          "In Colab choose a T4, or better an L4 or A100 (Runtime > Change runtime type).")
-    return Build(model, fit.gpu_gb, fit.context, fit.parallel, fit.memory) if model else fit
+    return Build(model, fit.gpu_gb, fit.context, fit.parallel, fit.memory, fit.flags) if model else fit
 
 
 def name(b: Build, thinking: bool = False) -> str:
@@ -71,7 +76,7 @@ def name(b: Build, thinking: bool = False) -> str:
 
 def command(b: Build, *, thinking: bool = False, vllm: str = "vllm") -> list[str]:
     cmd = [vllm, "serve", b.model, "--served-model-name", name(b, thinking), "--port", str(PORT), "--host", "127.0.0.1", "--max-model-len", str(b.context),
-           "--max-num-seqs", str(b.parallel), "--gpu-memory-utilization", str(b.memory), "--language-model-only", "--generation-config", "vllm"]
+           "--max-num-seqs", str(b.parallel), "--gpu-memory-utilization", str(b.memory), "--language-model-only", "--generation-config", "vllm", *b.flags]
     # thinking on: the schema applies after the thinking. Off: no thinking at all, so nothing to separate
     return cmd + (["--reasoning-parser", "qwen3"] if thinking else ["--default-chat-template-kwargs", '{"enable_thinking": false}'])
 
@@ -92,12 +97,13 @@ def answers() -> bool:
 
 
 def sensible(b: Build, thinking: bool = False) -> bool:
-    """One easy question. A model that a GPU's number format does not suit starts normally and then writes nonsense."""
+    """One easy question. A model that a GPU's number format does not suit starts normally and then writes nonsense.
+    The first answer can take minutes on a small GPU, where code for it is still being compiled."""
     ask = {"model": name(b, thinking), "temperature": 0, "max_tokens": 2000 if thinking else 20,
            "messages": [{"role": "user", "content": "What is the capital of France? Answer with the name of the city only."}]}
     req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", json.dumps(ask).encode(), {"Content-Type": "application/json"})
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=300) as r:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=1200) as r:
             return "paris" in (json.loads(r.read())["choices"][0]["message"].get("content") or "").lower()
     except (OSError, ValueError, KeyError, IndexError):
         return False
@@ -112,24 +118,33 @@ def stop(p: subprocess.Popen) -> None:
         p.kill()
 
 
+def cause(lines: list[str]) -> list[str]:
+    """The lines of vLLM's log that say what went wrong. Its log ends with a general message; the reason stands above it, in the engine's lines."""
+    engine = [x for x in lines if "EngineCore" in x and ("ERROR" in x or "Error" in x)]
+    return engine[-30:] or lines[-40:]
+
+
 def serve(b: Build, *, thinking: bool = False, vllm: str = "vllm", log: Path = Path("vllm.log"), wait: float = 2400, say=print) -> tuple[subprocess.Popen, Build]:
     """Start the server in the background and return it, with the build that runs, once it answers sensibly. If that fails, the fallback is
-    tried; without one, the end of the log says why."""
+    tried; without one, the log says why."""
     if answers():
         raise SystemExit(f"Something already answers on port {PORT}. Stop it first (in Colab: Runtime > Restart session).")
     say(f"starting {b.model} ({b.context} tokens per request, {b.parallel} at once); the first time it also downloads the model")
+    # vLLM looks for its helper programs on the path, where its own environment is not. Its sampler needs no code compiled on the machine
+    env = os.environ | {"PATH": f"{Path(vllm).parent}{os.pathsep}{os.environ.get('PATH', '')}", "VLLM_USE_FLASHINFER_SAMPLER": "0"}
     with log.open("w") as f:
-        p = subprocess.Popen(command(b, thinking=thinking, vllm=vllm), stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+        p = subprocess.Popen(command(b, thinking=thinking, vllm=vllm), stdout=f, stderr=subprocess.STDOUT, start_new_session=True, env=env)
     t0 = last = time.time()
 
     def give_up(what: str):
         stop(p)
-        lines = log.read_text(errors="replace").splitlines()
+        why = cause(log.read_text(errors="replace").splitlines())
         if b.fallback is None:
-            raise SystemExit(f"{what} The end of {log}:\n" + "\n".join(lines[-40:]))
+            raise SystemExit(f"{what} From {log}:\n" + "\n".join(why))
         kept = log.with_name(f"{log.stem}-first{log.suffix}")
         shutil.copy(log, kept)
-        say(f"{what} Trying {b.fallback.model} instead. (The log of the first try is in {kept}.)")
+        say(f"{what} From its log:\n" + "\n".join(why[-8:]))
+        say(f"Trying {b.fallback.model} instead. (The log of the first try is in {kept}.)")
         return serve(b.fallback, thinking=thinking, vllm=vllm, log=log, wait=wait, say=say)
     while not answers():
         if p.poll() is not None or time.time() - t0 > wait:
