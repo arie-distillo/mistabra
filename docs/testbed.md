@@ -69,9 +69,9 @@ mistabra/             the library
     scoring.py        score formula, noisy-OR standing
     settings.py       provider, models, thresholds, limits
     llm/              model access (PydanticAI), cache, call log, prompts, offline fake model
-  ontology/           the new foundation, beside the engine (docs/ontology.md): no model calls yet
+  ontology/           the new engine, a preview beside the present one (docs/mistabra_ontology_spec_v4.md)
   casebook.py         the layer above: keeps a case, look-back, analyst decisions, export, SQLite
-examples/             cold_store.py, the quickstart
+examples/             cold_store.py, the quickstart; ontology_cold_store.py, the same idea with the new engine
 testbed/              scenarios, adapters for case files, runner, metrics, reports
 tests/                functional tests (offline)
 docs/                 the API spec

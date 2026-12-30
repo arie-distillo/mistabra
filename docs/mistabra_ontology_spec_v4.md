@@ -1,0 +1,169 @@
+# Mistabra: the new engine
+
+Specification v4 · 30 December 2026 · `mistabra.ontology`, version 0.14
+
+This engine stands beside the present one (`mistabra.core` and `mistabra.casebook`, [spec v3](mistabra_core_api_v3.md)). It is a **preview**: it works end to end and is measured below, but the present engine stays the default. The reasons for the design are in [ontology.md](ontology.md); this document says what the engine does and how to call it.
+
+## 1. What it keeps
+
+Four entities and three relationships. Nothing else is stored.
+
+![Ontology map](assets/ontology-map.png)
+
+| Entity | Fields that matter |
+|---|---|
+| `Context` | `version`, `documents`. Never treated as an observation. |
+| `Risk` | `id`, `text` (the outcome itself), `kind` (`risk` or `objective`), `active` |
+| `Observation` | `id`, `text`, `source`, `credibility` (0 to 1), `occurred`. Never changes. |
+| `Hypothesis` | `id`, `text` (one cause or mechanism), `author`, `reason`, `is_lambda`, `independent` (also reached without sight of the working hypotheses), `status`, `version` |
+
+| Relationship | Value | Meaning |
+|---|---|---|
+| `Support` | −1 to +1 | The signal: one or more observations make a hypothesis more or less likely. 0 means checked, no effect. |
+| `LeadsTo` | −1 to +1 | What the hypothesis, if true, does to the risk. It says nothing about whether it is true. |
+| `Conflict` | none | The hypothesis conflicts with a fact in the context. A warning; it changes no strength. |
+
+Every relationship has its reasoning, its author and a status: `proposed`, `confirmed` or `rejected`.
+
+**Derived, never stored:** whether a hypothesis is working or baseline, trajectories, strength, and the comparison with baselines.
+
+An example, with illustrative values. Thicker lines are stronger signals; blue supports, pink weakens. Baselines have no line to the risk.
+
+![Evidence graph for a cold store: six observations, two working hypotheses, two baselines and one risk](assets/ontology-example.png)
+
+## 2. Using it
+
+```python
+from mistabra.core import Core, Settings
+from mistabra.ontology import Journal, Observation, observe, study
+
+core = Core(Settings.from_env())
+j = Journal("case.sqlite")                      # or Journal() to keep it in memory
+j.add("thresholds_set", by="maya", thresholds=core.settings.thresholds())
+j.add("context_set", by="maya", context={"version": "1", "documents": [{"id": "site", "text": "..."}]})
+j.add("risk_set", by="maya", risk={"id": "spoil", "text": "Vaccines in the cold store spoil."})
+
+j.add("hypothesis_added", by="maya", hypothesis={"id": "H1", "text": "The door is left open during night deliveries."})
+study(j, core.gw, ("H1",))                      # link it to the risks, check it against the context, assess it
+
+observe(j, core.gw, Observation(id="o1", text="...", source="cleaner", credibility=0.8))
+
+st = j.state
+st.strength("H1")                               # 0 to 1
+st.kind("H1", "spoil")                          # working | baseline | unlinked
+st.compare("H1", "spoil").label                 # stands out | not distinguished | a baseline does better | no baselines yet
+```
+
+A complete example that also runs without a model: [`examples/ontology_cold_store.py`](../examples/ontology_cold_store.py).
+
+| Call | What it does |
+|---|---|
+| `observe(j, gw, observation)` | Takes in one observation and does everything that follows from it. Returns the ids of the new hypotheses that still stand. |
+| `observe(..., about=("H1",), by="maya")` | A person asks to have it checked against `H1`. It is then relevant because they say so, and Mistabra raises no working hypotheses of its own. |
+| `study(j, gw, ("H1",))` | Links, checks and assesses a hypothesis that a person added or reworded. |
+| `j.add(kind, by=..., ...)` | Records one event. A forbidden one raises `NotAllowed`, and nothing is recorded. |
+| `j.state`, `j.at(seq)` | The state now, and as it was after event `seq` |
+| `j.timeline()` | Who did what, when and why, one line per event |
+
+### What a person can do
+
+| Decision | Event |
+|---|---|
+| Add a hypothesis; without a `reason` it is marked Lambda | `hypothesis_added` |
+| Reword one; its signals must then be assessed again (`study`) | `hypothesis_reworded` |
+| Link an observation to a hypothesis; without `reasoning` the link is marked Lambda | `support_set` |
+| Confirm, reject, or take a review back, for a hypothesis or a relationship | `reviewed` |
+| Say whether an observation is relevant to a risk | `relevance_set` |
+| Approve or decline a proposed replacement | `replacement_done`, `replacement_declined` |
+
+Mistabra never changes what a person has reviewed, never rewords a hypothesis, and never replaces a person's hypothesis without their approval.
+
+## 3. What happens when an observation arrives
+
+![Flow of actions between the analyst and Mistabra](assets/ontology-flow.png)
+
+1. **Select.** Is it relevant to an active risk? If to none, it is kept and nothing more happens.
+2. **Assess** it against every hypothesis, working and baseline, in one list that doesn't say which is which.
+3. **Generate** an everyday explanation, if no baseline accounts for it, and working hypotheses. Neither step sees what the other wrote.
+4. **Drop repeats.** A repeat says the same in all that matters: who, what, with what aim, each step. A similar topic is not a repeat.
+5. **Link** the new ones to every risk, and **check** them against the context. The link decides what is working and what is a baseline.
+6. **Look again** at observations that Mistabra set aside: a new working hypothesis can show why one of them matters.
+7. **Assess** the new hypotheses against every relevant observation.
+8. **Refine or join** working hypotheses, if the new observation supports one of them. The result is a proposal (section 5).
+
+What an action must not see is left out of its input by code (`visibility.py`), not by a request in the prompt.
+
+## 4. Strength and comparison
+
+Strength comes from a hypothesis's own signals only. It is an order of strength, **not a probability**.
+
+- Supporting signals build on each other: `1 − Π(1 − w·v)`. Each weakening signal then takes away a share: `Π(1 − w·v²)`.
+- `w` is 0.5 for a signal nobody has reviewed and 1 for a confirmed one, scaled by the credibility of the source. A rejected signal doesn't count.
+- A signal from several observations replaces their separate ones for that hypothesis, so nothing counts twice.
+- Signals weaker than 0.2 are shown but don't add up. Without a confirmed supporting signal, strength stops at 0.80.
+- The order in which observations are combined never changes the result.
+
+A baseline never lowers another hypothesis. The two are shown side by side: **stands out** (at least 0.2 stronger than its best baseline), **not distinguished**, **a baseline does better**, or **no baselines yet**. "Stands out" is only worth as much as the best baseline there is.
+
+## 5. Replacing hypotheses
+
+A sharper or joined hypothesis is first a proposal, and is assessed like any other. It takes the place of an old one only if
+
+- it says all that matters in the old one,
+- every observation that supports the old one supports it too, and
+- a person approves, if the old one is theirs or they confirmed it.
+
+An old one that isn't covered stays. The proposal is withdrawn if it covers none, has no effect on the risk, or is at least 0.2 weaker than what it covers.
+
+## 6. Audit trail and playback
+
+The journal is an append-only list of events; the state is what follows from them. SQLite itself refuses to change or delete an event. An id is never used for a second hypothesis.
+
+![Playback of the cold-store example in eight steps](assets/ontology-playback.gif)
+
+*Illustrative, not a recorded run. In step 6 Mistabra proposes to join the open door and the compressor; in step 7 the analyst approves, the door hypothesis is replaced, and "Compressor B is failing" stays because the postponed service supports only that.*
+
+## 7. Settings
+
+| Setting | Variable | Default | Meaning |
+|---|---|---|---|
+| `signal_floor` | `MISTABRA_SIGNAL_FLOOR` | 0.2 | a weaker signal doesn't add up |
+| `baseline_band` | `MISTABRA_BASELINE_BAND` | 0.2 | a hypothesis with a weaker effect on the risk is a baseline |
+| `stands_out_margin` | `MISTABRA_STANDS_OUT_MARGIN` | 0.2 | how much stronger than its best baseline a hypothesis must be to stand out |
+| `proposed_weight` | – | 0.5 | weight of a signal nobody has reviewed |
+| `unconfirmed_cap` | – | 0.8 | highest strength without a confirmed supporting signal |
+| `max_earlier` | – | 60 | earlier observations shown beside a new one, the most recent |
+
+Record them in the journal with `thresholds_set`, so that playback shows an earlier state with the numbers of its time. Model, provider and concurrency are set as for the present engine.
+
+## 8. Measured
+
+Fourteen synthetic scenarios with Qwen 3.5 27B through OpenRouter, on 30 December 2026. New engine: three runs of version 0.14.0.dev13. Present engine: one run. The checks were set in advance (`python -m testbed.compare`).
+
+| Check | Present engine | New engine, 3 runs | |
+|---|---|---|---|
+| Causes found that the analyst missed (4 cases) | 3 | 3, 3, 3 | passed |
+| Refuted hypotheses below supported ones | 0.10–0.33 / 0.55–0.77 | 0.00–0.15 / 0.43–0.57 | passed |
+| Weak signals above ordinary look-alikes (32 pairs, at least 9 of 10) | 28 | 27, 31, 30.5 | passed in 2 of 3 |
+| False alarms in 4 control cases | 0 | 0, 0, 1 | not passed, see below |
+| Model calls, at most 1.5 times | 573 | 924, 909, 892 | not passed |
+| Cold store: the full chain joined in one hypothesis | no | no, no, no | not passed |
+| Observations lost to failed answers | 14 | 0, 0, 0 | |
+| Cost of a run | $0.93 | $0.81–0.89 | |
+
+The one false alarm: Mistabra joined the analyst's two correct hypotheses about a ransomware case and added a fact from the observations. It invents no new cause, but it counts as an alarm by the rule set in advance.
+
+## 9. Known weaknesses
+
+- **Strength doesn't rank well when there are many observations.** Supporting signals keep adding up, so many hypotheses end near 0.80, broad ones included. In the largest scenario 9 to 12 did. This must be solved before the engine becomes the default.
+- **Broad and overlapping hypotheses remain.** The largest scenario ends with 14 to 20 working hypotheses. (The present engine ends with 40.)
+- **Long chains are missed.** The model finds the steps, but not always what connects them.
+- **An ordinary look-alike can score.** Strong but non-violent criticism got +0.30 as a signal for an attack in every run.
+- **Runs differ**, even at temperature 0. Judge a change by several runs.
+- **Synthetic cases only.** Nothing here shows how well it works on real analyst work.
+
+## 10. Not there yet
+
+- Deriving risks from the context: a person writes them.
+- Setting risks, context and reviews on a screen: Distillo still uses the present engine.
+- Taking over a case from the present engine's `Casebook`.

@@ -1,6 +1,6 @@
 # Mistabra ontology and actions
 
-The design behind `mistabra.ontology` (branch `ontology`, 30 December 2026). The engine in `mistabra.core` does not use it yet.
+The design behind `mistabra.ontology`, the new engine (30 December 2026). How to call it, and how well it works: [spec v4](mistabra_ontology_spec_v4.md). The present engine in `mistabra.core` does not use it.
 
 Mistabra is defined by four entities, three relationships and ten actions. The ontology always shows the **current state**. How that state came about is kept in the audit trail and can be played back.
 
@@ -97,7 +97,7 @@ This is Claude’s own reading of the scenario files. No model was run, and valu
 | Scenario | How it is expressed | Result |
 |---|---|---|
 | Urban flood | The rain forecast and the deferred drain maintenance each weakly support “the drains can’t carry the coming rain”, both as conditions. Together they form one stronger signal. | Works. Needs rule 1. |
-| Cold store | “Door left open” and “compressor B is failing” are joined. The door hypothesis is replaced. The compressor one stays, because the postponed service supports only it. | Works. Needs rule 5. |
+| Cold store | “Door left open” and “compressor B is failing” are joined. The door hypothesis is replaced. The compressor one stays, because the postponed service supports only it. | Works. Needs rule 5. (Expressible, but the model has not joined this chain in any live run so far.) |
 | Chicago shipment | Vehicle type, range and distance are each 0 for “routed through Chicago”. As a group they are −1. | Works. Needs rule 1. |
 | Burnt bread | Oven telemetry strongly weakens “thermostat malfunction”. The camera footage supports “baker error”. The bread already burnt is an observation; the risk is the outcome itself, “bread comes out burnt”. | Works, but all four causes lead to the risk, so there is no baseline. The independently generated ones compete as working hypotheses (rule 6). |
 | Drug safety | The genotype and drug-interaction hypotheses are both supported and can both be true. Independent values allow this. | Works. “Regulatory action is warranted” is a judgment, so out of scope. |
