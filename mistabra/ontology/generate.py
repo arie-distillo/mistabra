@@ -101,28 +101,37 @@ WORKING = Prompt("hypotheses.working", "2",
 class PairOut(Out):
     new: str
     other: str
-    difference: str = Field(min_length=3, description="what one of them claims and the other does not, or 'none'")
-    new_alone: bool = Field(description="`new` could be true while `other` is false")
-    other_alone: bool = Field(description="`other` could be true while `new` is false")
+    only_new: list[str] = Field(description="what matters in `new` and is missing from `other`, a few words each")
+    only_other: list[str] = Field(description="what matters in `other` and is missing from `new`, or stands there differently, a few words each")
+    relation: Literal["same", "new_contains_other", "other_contains_new", "different"]
 
 
 class PairsOut(Out):
     pairs: list[PairOut]
 
 
-COMPARE = Prompt("hypotheses.compare", "1",
+COMPARE = Prompt("hypotheses.compare", "2",
     "You compare statements by what they claim, not by how they are worded. " + MATERIAL + " Output only valid JSON.",
     "Compare each entry of `new` with the entries of `others`, and with the other entries of `new`. Give an entry in `pairs` only where the two "
-    "are about the same act, fault or event; leave the other pairs out. But always give one for each id in `required`, whatever it says.\n"
-    "Take a statement as a whole: who, does what, with what, to what, where, when, by which route, and what for. For each pair, in this order:\n"
-    "difference: what one of them claims and the other does not; 'none' if they only use different words.\n"
-    "new_alone: could `new` be true while `other` is false? false only if everything `other` claims is part of what `new` claims.\n"
-    "other_alone: could `other` be true while `new` is false? false only if everything `new` claims is part of what `other` claims.\n"
-    "Examples. 'The gardener leaves the tap on at night, which floods the path' and 'the tap is left on': the first cannot be true alone, the "
-    "second can. 'A boy climbs the wall to fetch his ball' and 'a boy climbs the wall to steal pears': each can be true alone, because the aim "
-    "differs. 'The path floods for a moment and dries' and 'the path stays flooded': each can be true alone, because the course differs.\n"
-    "A similar topic, method or aim is not enough. Schema: {\"pairs\":[{\"new\":str,\"other\":str,\"difference\":str,\"new_alone\":bool,"
-    "\"other_alone\":bool}]}", PairsOut, "reasoning")
+    "are about the same act, fault or event; leave the other pairs out. But always give one for each id in `required`, whatever it says. Use the "
+    "ids as given.\n"
+    "What matters in a statement: who, the act or fault, its object, its aim, each step of the chain, and how it goes on. What does not matter: "
+    "wording, adjectives, how long or how often, and a time, place, number or name that is given more or less exactly while nothing contradicts "
+    "it.\n"
+    "For each pair, in this order:\n"
+    "only_new: what matters in `new` and is missing from `other`. only_other: what matters in `other` and is missing from `new`, or stands there "
+    "differently. Empty lists if there is nothing.\n"
+    "relation:\n"
+    "- same: nothing that matters differs;\n"
+    "- new_contains_other: `new` has all that matters in `other`, and more: further steps, the person behind it, how it works. ('The gardener "
+    "leaves the tap on at night, which floods the path and undermines the shed' contains 'the garden tap is left on after dark' and 'the path "
+    "is under water');\n"
+    "- other_contains_new: the other way round;\n"
+    "- different: they name different persons, objects, acts or aims, one ends well and the other badly, or each has a step that the other "
+    "lacks. ('A boy climbs the wall to fetch his ball' and 'a boy climbs the wall to steal pears'; 'the path floods for a moment and dries' "
+    "and 'the path stays flooded').\n"
+    "A similar topic, method or aim alone is different. Schema: {\"pairs\":[{\"new\":str,\"other\":str,\"only_new\":[str],\"only_other\":[str],"
+    "\"relation\":\"same\"|\"new_contains_other\"|\"other_contains_new\"|\"different\"}]}", PairsOut, "reasoning")
 
 
 # ---------------------------------------------------------------- offline stand-ins: they show the flow and measure nothing
@@ -176,8 +185,8 @@ ABOUT_ITSELF = re.compile(r"\bhypothes[ie]s\b", re.I)        # 'No new hypothesi
 
 
 def compare(gw, st: State, drafts: list[Draft], required: tuple[str, ...] = (), *, recorder=None) -> dict[tuple[int, str | int], tuple[bool, bool]]:
-    """How the drafts relate to the existing hypotheses and to each other: {(draft, hypothesis or other draft): (the first says everything
-    the second says, and the other way round)}. A pair that is not there has nothing in common."""
+    """How the drafts relate to the existing hypotheses and to each other: {(draft, hypothesis or other draft): (the first says all that
+    matters in the second, and the other way round)}. A pair that is not there has nothing in common."""
     ids = {f"h{n}": h.id for n, h in enumerate(sorted(st.hypotheses.values(), key=lambda h: _plain(h.text)), 1)}
     back = {h: k for k, h in ids.items()}
     out = gw.call(COMPARE.id, {"new": [{"id": f"n{k}", "text": d.text} for k, d in enumerate(drafts, 1)],
@@ -189,7 +198,9 @@ def compare(gw, st: State, drafts: list[Draft], required: tuple[str, ...] = (), 
     for p in out.pairs:
         a, b = pos.get(p.new.strip()), ids.get(p.other.strip(), pos.get(p.other.strip()))
         if a is not None and b is not None and a != b:
-            found.setdefault((a, b), (not p.new_alone, not p.other_alone))
+            # called the same, but something was listed that only one of them says: then it is not a repeat
+            found.setdefault((a, b), (p.relation == "new_contains_other" or p.relation == "same" and not p.only_other,
+                                      p.relation == "other_contains_new" or p.relation == "same" and not p.only_new))
     return found
 
 

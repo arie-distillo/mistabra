@@ -1,5 +1,5 @@
 # Material for `python -m testbed.develop`: does one statement say everything the other says? Written for this check; none of it may enter a
-# prompt. a_says_b: if a is true, b must be true. b_says_a: the other way round. Both: they say the same.
+# prompt. a_says_b: a has all that matters in b (a detail given less exactly does not matter). b_says_a: the other way round. Both: they say the same.
 - {a: The caretaker forgets to lock the side door in the evening., b: In the evenings the side door stays unlocked because the caretaker does not think of it., a_says_b: true, b_says_a: true}
 - {a: Mice gnaw through the cable behind the freezer., b: The cable behind the freezer is bitten through by mice., a_says_b: true, b_says_a: true}
 - {a: The ferry leaves late because the crew change takes too long., b: A slow crew change delays the ferry's departure., a_says_b: true, b_says_a: true}
@@ -16,3 +16,12 @@
 - {a: The oven door does not close and the bread stays raw., b: The oven door jams for a minute and the bread is baked as usual., a_says_b: false, b_says_a: false}
 - {a: Frost cracked the garden pipe on Sunday night., b: Frost cracked the greenhouse roof on Sunday night., a_says_b: false, b_says_a: false}
 - {a: "Peter Lang borrows the club's van to move his furniture.", b: "Somebody calling himself Captain borrows the club's van to move furniture.", a_says_b: false, b_says_a: false}
+# longer ones, with side details, as a model writes them
+- {a: "The night guard props the archive window open while he smokes, which lets damp air in, swells the paper and jams the drawers of the map cabinet.", b: "The archive window was left open during the night shift, allowing damp air to reach the shelves before the window was shut.", a_says_b: true, b_says_a: false}
+- {a: "The night guard props the archive window open while he smokes, which lets damp air in, swells the paper and jams the drawers of the map cabinet.", b: "The drawers of the map cabinet jam because swollen paper presses against the rails.", a_says_b: true, b_says_a: false}
+- {a: "A dealer collects the owners' phone numbers and visits their stables again and again in order to choose which horses to steal.", b: "An unknown caller is collecting the phone numbers of horse owners to prepare the theft of their horses.", a_says_b: true, b_says_a: false}
+- {a: "A dealer collects the owners' phone numbers and visits their stables again and again in order to choose which horses to steal.", b: "A visitor goes to the stables several times to find out which horses are worth stealing.", a_says_b: true, b_says_a: false}
+- {a: "The deferred paint job lets rust eat through the footbridge's railing, so that it gives way when school classes lean on it.", b: "Rust has weakened the railing of the footbridge.", a_says_b: true, b_says_a: false}
+- {a: "A dealer visits the stables again and again in order to choose which horses to steal.", b: "A dealer visits the stables again and again in order to make the owners an offer for the hay.", a_says_b: false, b_says_a: false}
+- {a: "A dealer visits the stables after dark to loosen the fences for a theft of horses.", b: "A dealer follows the vet's car to learn which horses are ill and unguarded.", a_says_b: false, b_says_a: false}
+- {a: "The archive window was open during the night, and damp air made the paper swell until the drawers jammed.", b: "The archive window was open for a few minutes during the night, and the air was dry again before the paper took any harm.", a_says_b: false, b_says_a: false}

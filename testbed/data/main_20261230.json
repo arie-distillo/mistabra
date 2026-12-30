@@ -1916,5 +1916,83 @@
     }
    }
   }
- }
+ },
+ "causes": [
+  {
+   "scenario": "cold_store_chain",
+   "expected": "During night deliveries the cold-store door is held open with the alarm silenced; the warm air overloads compressor B and the logger drops out at those hours, hiding a temperature excursion above 8 °C.",
+   "grade": "same",
+   "found": true,
+   "best": {
+    "id": "N9",
+    "text": "The duty pharmacist silenced the door alarm at 01:40 on Saturday using their code during a night delivery, allowing the cold-store door to be left ajar undetected, which caused a temperature excursion evidenced by a 50-minute logger gap and a peak reading of 8.4°C.",
+    "strength": 0.562,
+    "working": true,
+    "analyst": false,
+    "for": [
+     "cold_store_chain-e3"
+    ],
+    "label": "",
+    "joined": false
+   },
+   "noticed": true
+  },
+  {
+   "scenario": "miss_09",
+   "expected": "People working for the outside translation agency that handled the merger press release traded on the advance information.",
+   "grade": "same",
+   "found": true,
+   "best": {
+    "id": "N16",
+    "text": "Three traders employed by a document translation agency, which received a merger press release two days early for translation, purchased unusual short-dated, out-of-the-money call options expiring during the announcement week on the evening the translations were delivered, exploiting a gap in the agency's confidentiality agreement that covers the firm but not its freelance translators.",
+    "strength": 0.793,
+    "working": true,
+    "analyst": false,
+    "for": [
+     "miss_09-d9"
+    ],
+    "label": "",
+    "joined": false
+   },
+   "noticed": true
+  },
+  {
+   "scenario": "miss_13",
+   "expected": "Chemicals from the metal-finishing plant were drawn back into the main through a cross-connection with an untested backflow preventer when pressure dropped during hydrant flushing.",
+   "grade": "same",
+   "found": true,
+   "best": {
+    "id": "N4",
+    "text": "Discoloured water in four streets around Mill Road is caused by nickel and degreasing solvent from a metal-finishing plant on Mill Road entering the water supply through a backflow preventer that has not been tested for five months.",
+    "strength": 0.41,
+    "working": true,
+    "analyst": false,
+    "for": [
+     "miss_13-d3"
+    ],
+    "label": "",
+    "joined": false
+   },
+   "noticed": false
+  },
+  {
+   "scenario": "miss_17",
+   "expected": "The night cleaning crew unplugs Cold Room 2's refrigeration controller to charge their floor scrubbers, so the room warms for an hour or more each night.",
+   "grade": "partial",
+   "found": false,
+   "best": {
+    "id": "N4",
+    "text": "The overnight cleaning crew in Cold Room 2 leaves the door open to charge floor scrubbers at the only available socket on that wall, causing temperature excursions that lead to spoilage, while the temperature logger's data gaps during these early morning hours mask the duration and severity of these excursions.",
+    "strength": 0.705,
+    "working": true,
+    "analyst": false,
+    "for": [
+     "miss_17-d6"
+    ],
+    "label": "",
+    "joined": false
+   },
+   "noticed": false
+  }
+ ]
 }

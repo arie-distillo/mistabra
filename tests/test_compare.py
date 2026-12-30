@@ -29,7 +29,8 @@ def test_both_versions_run_and_a_continued_run_counts_the_same_calls(tmp_path):
 def test_main_is_paid_for_only_once(tmp_path):
     kept = json.loads((check.HERE / "data" / "main_20261230.json").read_text(encoding="utf-8"))
     assert set(kept["runs"]["main"]) == set(check.SCENARIOS)
-    m = check.measure(FAKE, tmp_path, ["miss_ctrl_04", "flood_"], log=QUIET, earlier=kept["runs"]["main"])
+    m = check.measure(FAKE, tmp_path, ["miss_ctrl_04", "flood_"], log=QUIET, earlier=kept["runs"]["main"], graded=kept["causes"])
+    assert [c["grade"] for c in kept["causes"]] == ["same", "same", "same", "partial"] and m["main"]["causes"] == []
     assert not list(tmp_path.glob("main-*")) and m["complete"] and m["main"]["calls"] == 26 + 5 + 5
     assert m["main"]["failed"] and "no usable answer for 1 observation" in check.markdown(m, "head"), "a gap in main is said, and does not stop the reading"
 

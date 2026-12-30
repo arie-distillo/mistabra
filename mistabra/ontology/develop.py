@@ -2,7 +2,7 @@
 
 A sharper or joined hypothesis is first a proposal. It is linked and assessed like any other, against every relevant observation, and only
 then compared with what it would replace:
-- it takes the place of an old one only if it says everything the old one says: if the new one is true, so is the old one. So 'plan a burglary'
+- it takes the place of an old one only if it says all that matters in the old one: who, what, with what aim, each step. So 'plan a burglary'
   never replaces 'plan an attack', and a chain may replace its steps;
 - and only if all the observations that support the old one support it too. A part it does not cover stays;
 - if it covers none, does not affect the risk, or is clearly weaker than what it covers, it is withdrawn;
@@ -41,7 +41,7 @@ class ProposalsOut(Out):
     proposals: list[ProposalOut]
 
 
-DEVELOP = Prompt("hypotheses.develop", "3",
+DEVELOP = Prompt("hypotheses.develop", "4",
     "You are a careful analyst. You read reports together that others filed apart, and you say plainly what is conjecture. " + MATERIAL
     + " Output only valid JSON.",
     "`hypotheses` are the causes considered so far for the outcome in `risk`. `supported_by` lists the observations that speak for each. Read "
@@ -61,8 +61,8 @@ DEVELOP = Prompt("hypotheses.develop", "3",
     "change nothing.\n"
     "Each proposal, in this order:\n"
     "reasoning: what ties the entries together, or what makes the new wording sharper.\n"
-    "replaces: the ids of the entries whose place it takes: only those that must be true if the new text is true, and whose every supporting "
-    "observation the new text accounts for as well. Leave out an entry that has something of its own, such as another aim or another person.\n"
+    "replaces: the ids of the entries whose place it takes: only those of which the new text says all that matters, and whose every supporting "
+    "observation it accounts for as well. Leave out an entry that has something of its own, such as another aim or another person.\n"
     "text: the new wording. It:\n" + ONE_CAUSE +
     "- affects the outcome in `risk`.\n"
     f"At most {MOST}, best first. Usually there is nothing to improve; then return an empty list.\n"

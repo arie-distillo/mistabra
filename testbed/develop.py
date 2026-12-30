@@ -1,12 +1,12 @@
 """Does Mistabra join what belongs together, keep apart what does not, and find observations it set aside? (step 4 of the change plan)
 
     python -m testbed.develop                       # offline stand-in: shows the flow only
-    python -m testbed.develop --live                # with the model configured in MISTABRA_*; about 40 calls
+    python -m testbed.develop --live                # with the model configured in MISTABRA_*; about 50 calls
 
 Gates, set in advance:
   joined       in at least 3 of 4 cases, one proposal takes the place of exactly the hypotheses that belong together
   apart        in at most 1 of 3 cases, separate causes are joined
-  compared     at least 14 of 16 pairs of statements are judged rightly: does one say everything the other says? Only then is it a repeat, or
+  compared     at least 22 of 24 pairs of statements are judged rightly: does one say all that matters in the other? Only then is it a repeat, or
                replaced. No statement with another aim, person or object passes for a repeat
   found again  given the known cause of a "miss" scenario, at least 9 of 10 of the facts that lead to it are picked from those set aside
 The whole flow, with replacements carried out, is played by `testbed.generate`.
@@ -85,7 +85,7 @@ def measure(core: Core) -> dict:
          "found": sum(r["found"] for r in facts), "facts": len(facts), "extra": sum(r["found"] for r in rest), "rest": len(rest),
          "compared": sum(p["ok"] for p in ps), "pairs": len(ps), "false_repeats": sum(p["false_repeat"] for p in ps)}
     return {"cases": js, "again": ag, "pairs": ps, "counts": c, "failed": failed, "calls": core.gw.stats["calls"], "seconds": round(time.time() - t0),
-            "gates": {"joined": c["joined"] >= 3, "apart": len(no) == 3 and c["wrongly"] <= 1, "compared": c["compared"] >= 14 and not c["false_repeats"],
+            "gates": {"joined": c["joined"] >= 3, "apart": len(no) == 3 and c["wrongly"] <= 1, "compared": c["compared"] >= 22 and not c["false_repeats"],
                       "found_again": len(facts) > 0 and c["found"] >= 0.9 * len(facts)}}
 
 
@@ -95,7 +95,7 @@ def markdown(m: dict, head: str) -> str:
     out = ["# Refining, joining and looking again (step 4 of the change plan)", "", head, "", "| Part | Result | Gate | |", "| --- | --- | --- | --- |",
            f"| Hypotheses that belong together are joined | {c['joined']} of {c['to_join']} | 3 of 4 | {ok(g['joined'])} |",
            f"| Separate causes are joined by mistake | {c['wrongly']} of {c['apart']} | at most 1 | {ok(g['apart'])} |",
-           f"| Pairs of statements rightly compared | {c['compared']} of {c['pairs']}; taken for a repeat by mistake: {c['false_repeats']} | 14 of 16, no mistaken repeat | {ok(g['compared'])} |",
+           f"| Pairs of statements rightly compared | {c['compared']} of {c['pairs']}; taken for a repeat by mistake: {c['false_repeats']} | 22 of 24, no mistaken repeat | {ok(g['compared'])} |",
            f"| Facts set aside are found again | {c['found']} of {c['facts']} (others picked too: {c['extra']} of {c['rest']}) | 9 of 10 | {ok(g['found_again'])} |", ""]
     if m["failed"]:
         out += [f"**Not complete:** {len(m['failed'])} questions failed.", *[f"- {cell(f)}" for f in m["failed"][:8]], ""]

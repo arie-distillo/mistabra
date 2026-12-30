@@ -218,11 +218,14 @@ def gates(a: dict, b: dict, runs: dict) -> dict:
     return out
 
 
-def measure(settings: Settings, work: Path, only=(), jobs: int = 4, log=print, core=Core, grade=None, earlier: dict | None = None) -> dict:
+def measure(settings: Settings, work: Path, only=(), jobs: int = 4, log=print, core=Core, grade=None, earlier: dict | None = None,
+            graded: list | None = None) -> dict:
     got = collect(settings, work, only, jobs, log, core, earlier)
     if grade is None:
         grade = grader.model(core(dataclasses.replace(settings, cache_path=work / "grader.sqlite", call_log=None)).gw) if settings.uses_real_llm else grader.lexical()
     a, b = (judge(got["runs"][v], grade) for v in ("main", "new"))
+    if graded:                             # main's causes were graded before: the grader does not always answer the same, so they are not graded again
+        a["causes"] = [c for c in graded if c["scenario"] in got["runs"]["main"]]
     return {**got, "main": a, "new": b, "gates": gates(a, b, got["runs"]), "complete": not b["failed"]}
 
 
@@ -302,13 +305,13 @@ def main(argv=None) -> int:
     s = Settings.from_env(max_calls=a.max_calls, **({} if a.live else {"force_fake": True}))
     if a.live and not s.uses_real_llm:
         raise SystemExit("--live needs a configured model (MISTABRA_* variables or .env)")
-    earlier = None
+    earlier, graded = None, None
     if a.main:
         d = json.loads(Path(a.main).read_text(encoding="utf-8"))
         if a.live and d["model"] != s.model:
             raise SystemExit(f"{a.main} was made with {d['model']}, not {s.model}: both versions need the same model")
-        earlier = d["runs"]["main"]
-    m = {"model": s.model if a.live else "offline", **measure(s, work, a.only, a.jobs, earlier=earlier)}
+        earlier, graded = d["runs"]["main"], d.get("causes") or (d.get("main") or {}).get("causes")
+    m = {"model": s.model if a.live else "offline", **measure(s, work, a.only, a.jobs, earlier=earlier, graded=graded)}
     reports.mkdir(exist_ok=True)
     text = markdown(m, f"mistabra {mistabra.__version__}, model `{s.model if a.live else 'offline stand-in'}`, {m['seconds']} s. One run.", s.model if a.live else "")
     (reports / f"{stamp}-compare.md").write_text(with_verdict(text), encoding="utf-8")

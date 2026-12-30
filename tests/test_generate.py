@@ -42,7 +42,8 @@ def assess(value):
 
 
 def pair(new, other, new_alone=False, other_alone=False):
-    return {"new": new, "other": other, "difference": "none", "new_alone": new_alone, "other_alone": other_alone}
+    return {"new": new, "other": other, "only_new": [], "only_other": [],
+            "relation": {(False, False): "same", (False, True): "new_contains_other", (True, False): "other_contains_new", (True, True): "different"}[new_alone, other_alone]}
 
 
 def everyday(*texts):
@@ -174,6 +175,14 @@ def test_what_only_resembles_a_hypothesis_is_added():
     assert [j.state.hypotheses[h].text for h in new] == [d.text for d in ds[:2]], "a harmful cause is no repeat of its harmless twin"
     kept, again = without_repeats(core(same=fn).gw, j.at(5), [ds[0], Draft("the gate stands open", "y", True)])
     assert [a.hypothesis for a in again] == ["B"] and len(kept) == 1
+
+
+def test_called_the_same_but_with_something_of_its_own_is_no_repeat():
+    j = journal()
+    add(j, "W", "a boy climbs the wall", leads={"floods": 0.9})
+    fn = lambda d: {"pairs": [{**pair("n1", "h1"), "only_new": ["to steal pears"]}]}
+    kept, again = without_repeats(core(same=fn).gw, j.state, [Draft("a boy climbs the wall to steal pears", "y", False)])
+    assert len(kept) == 1 and not again
 
 
 def test_an_observation_meets_many_hypotheses_in_answers_of_limited_length():

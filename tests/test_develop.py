@@ -204,6 +204,6 @@ def scripted(join=True, everything=False, find=True, lax=False):
 
 def test_the_check_passes_a_perfect_model_and_fails_a_spoiled_one():
     m = check.measure(scripted())
-    assert all(m["gates"].values()) and not m["failed"] and m["calls"] <= 45 and "as expected" in check.markdown(m, "x")
+    assert all(m["gates"].values()) and not m["failed"] and m["calls"] <= 55 and "as expected" in check.markdown(m, "x")
     for spoiled, gate in (({"join": False}, "joined"), ({"everything": True}, "apart"), ({"find": False}, "found_again"), ({"lax": True}, "compared")):
         assert [k for k, v in check.measure(scripted(**spoiled))["gates"].items() if not v] == [gate]

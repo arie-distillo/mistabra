@@ -40,7 +40,7 @@ working hypotheses for a person to read. Counted against gates set in advance: f
 known causes lead to their risk and unrelated ones do not, and conflicts with the context are noticed. At most about 500 calls, usually
 fewer. `testbed/data/context_pairs.yaml` must never enter a prompt either.
 
-`python -m testbed.develop --live` (about 40 calls) checks whether statements that only resemble each other are told apart, refining and joining on seven small cases, three of them with separate causes that
+`python -m testbed.develop --live` (about 50 calls) checks whether statements that only resemble each other are told apart, refining and joining on seven small cases, three of them with separate causes that
 must stay apart, and whether facts set aside are found again once the right hypothesis exists. The replacements themselves are played by
 `testbed.generate`. `testbed/data/develop_cases.yaml` must never enter a prompt.
 
