@@ -3,6 +3,7 @@
     python -m testbed.compare                        # offline stand-in: shows the flow only
     python -m testbed.compare --live                 # with the model configured in MISTABRA_*
     python -m testbed.compare --live --main FILE     # takes main's part from an earlier report: main does not change, so pay for it only once
+    python -m testbed.compare --live --repeat 3      # three independent runs: one alone swings too much to decide anything
     python -m testbed.compare --live --work DIR      # keeps every answer in DIR: a run that was stopped continues where it was
 
 "main" is the engine behind `Core.assess` and `Casebook`; the ontology branch does not change it, so both run from one copy of the code.
@@ -111,17 +112,28 @@ RUN = {"main": run_main, "new": run_new}
 
 
 # ---------------------------------------------------------------- running
-def _used(log: Path) -> dict:
-    """What the provider was really asked, a stopped and continued run included: answers taken from the cache do not count."""
-    out = {"calls": 0, "in": 0, "out": 0, "tasks": {}}
-    for line in log.read_text(encoding="utf-8").splitlines() if log.exists() else ():
+def _asked(log: Path, since: int = 0) -> list[dict]:
+    """The different questions of the run that began at byte `since` of the log, each as it was answered. An answer from the cache counts,
+    since a run from scratch would have to pay for it. What only an earlier run asked, with other prompts in the same folder, does not."""
+    if not log.exists():
+        return []
+    raw = log.read_bytes()
+    paid = {}
+    for line in raw.decode("utf-8").splitlines():
         c = json.loads(line)
         if not c["cached"]:
-            t = c.get("tokens") or {}
-            out["calls"] += 1
-            out["in"] += t.get("in") or 0
-            out["out"] += t.get("out") or 0
-            out["tasks"][c["task"]] = out["tasks"].get(c["task"], 0) + 1
+            paid[c["prompt"]] = c
+    asked = dict.fromkeys(json.loads(line)["prompt"] for line in raw[since:].decode("utf-8").splitlines())
+    return [paid[p] for p in asked if p in paid]
+
+
+def _used(asked: list[dict]) -> dict:
+    out = {"calls": len(asked), "in": 0, "out": 0, "tasks": {}}
+    for c in asked:
+        t = c.get("tokens") or {}
+        out["in"] += t.get("in") or 0
+        out["out"] += t.get("out") or 0
+        out["tasks"][c["task"]] = out["tasks"].get(c["task"], 0) + 1
     return out
 
 
@@ -137,6 +149,7 @@ def collect(settings: Settings, work: Path, only=(), jobs: int = 4, log=print, c
         if stop:
             return None
         calls = work / f"{v}-{sid}-calls.jsonl"
+        since = calls.stat().st_size if calls.exists() else 0
         c = core(dataclasses.replace(settings, cache_path=work / f"{v}-{sid}.sqlite", call_log=calls))
         try:
             r = RUN[v](c, by_id[sid])
@@ -145,7 +158,10 @@ def collect(settings: Settings, work: Path, only=(), jobs: int = 4, log=print, c
             return None
         except LLMError as e:
             r = {"hypotheses": [], "signals": {}, "failed": [f"stopped: {str(e)[:200]}"], "timeline": []}
-        r["used"] = _used(calls)
+        asked = _asked(calls, since)
+        r["used"] = _used(asked)
+        with gzip.open(work / f"{v}-{sid}-asked.jsonl.gz", "wt", encoding="utf-8") as f:     # every question and answer, for finding out why
+            f.writelines(json.dumps({"run": f"{v}-{sid}", **x}, ensure_ascii=False) + "\n" for x in asked)
         done.append(job)
         log(f"[{len(done)}/{len(todo)}] {sid}, {v}: {r['used']['calls']} calls, {len(r['hypotheses'])} hypotheses"
             f"{', INCOMPLETE' if r['failed'] else ''}  [{time.time() - t0:.0f} s]")
@@ -290,11 +306,40 @@ def markdown(m: dict, head: str, model: str = "") -> str:
     return "\n".join(out) + "\n"
 
 
+CHECKS = {"causes": "Missing causes found, at least as many as main", "alarms": "No false alarm in the control cases",
+          "look-alikes": "Weak signals above ordinary look-alikes, 9 of 10 pairs", "refuted": "Refuted hypotheses below supported ones",
+          "calls": "At most 1.5 times as many calls", "chain": "Cold store: one joined hypothesis names the whole chain"}
+
+
+def together(ms: list[dict]) -> str:
+    """Several runs side by side. A check counts as passed when most runs pass it, except that no run may raise a false alarm."""
+    n, show = len(ms), {
+        "causes": lambda m: f"{sum(c['found'] for c in m['new']['causes'])} (main {sum(c['found'] for c in m['main']['causes'])})",
+        "alarms": lambda m: str(sum(bool(c["alarms"]) for c in m["new"]["controls"])),
+        "look-alikes": lambda m: f"{won(m['new']['pairs']['weak']):g} of {len(m['new']['pairs']['weak'])}",
+        "refuted": lambda m: " / ".join(", ".join(f"{v:.2f}" for k, v in m["new"]["stated"].items() if ("ctrl" in k) == c) for c in (False, True)),
+        "calls": lambda m: f"{m['new']['calls']} (main {m['main']['calls']})", "chain": lambda m: "yes" if m["gates"]["chain"] else "no"}
+    out = [f"# The new ontology compared with main, {n} runs", ""]
+    if bad := [k for k, m in enumerate(ms, 1) if not m["complete"]]:
+        out += [f"**Not complete: some questions failed in run {', '.join(map(str, bad))}. Run it again; answers already given are kept.**", ""]
+    out += ["| Check | " + " | ".join(f"Run {k}" for k in range(1, n + 1)) + " | Runs that passed | |", "| --- |" + " --- |" * (n + 2)]
+    for g in ms[0]["gates"]:
+        ok = sum(m["gates"][g] for m in ms)
+        out.append(f"| {CHECKS[g]} | " + " | ".join(show[g](m) for m in ms) + f" | {ok} of {n} | {'passed' if (ok == n if g == 'alarms' else ok > n / 2) else '**not passed**'} |")
+    sig = [{s["id"]: s for s in m["new"]["signals"]} for m in ms]
+    weak = [s for s in ms[0]["new"]["signals"] if s["band"] == "weak"]
+    if weak:
+        out += ["", "| Weak signal | " + " | ".join(f"Run {k}" for k in range(1, n + 1)) + " |", "| --- |" + " --- |" * n]
+        out += [f"| {s['id']}: {s['text'].strip()} | " + " | ".join(f"{x[s['id']]['value']:.2f}" + (f" ({x[s['id']]['group']:.2f})" if x[s['id']]["group"] > x[s['id']]["value"] else "") for x in sig) + " |" for s in weak]
+    return "\n".join(out) + "\n"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--live", action="store_true", help="use the model configured in MISTABRA_*")
     ap.add_argument("--only", action="append", default=[], help="scenarios whose id contains this text (repeatable)")
     ap.add_argument("--work", help="folder that keeps the answers, so that a stopped run continues (default: a new one in testbed/reports)")
+    ap.add_argument("--repeat", type=int, default=1, help="independent runs of the new version (default 1)")
     ap.add_argument("--main", help="JSON report (or testbed/data/main_*.json) to take main's part from")
     ap.add_argument("--jobs", type=int, default=4, help="scenarios at the same time (default 4)")
     ap.add_argument("--max-calls", type=int, default=600, help="stop when one scenario in one version needs more calls than this (default 600)")
@@ -311,19 +356,26 @@ def main(argv=None) -> int:
         if a.live and d["model"] != s.model:
             raise SystemExit(f"{a.main} was made with {d['model']}, not {s.model}: both versions need the same model")
         earlier, graded = d["runs"]["main"], d.get("causes") or (d.get("main") or {}).get("causes")
-    m = {"model": s.model if a.live else "offline", **measure(s, work, a.only, a.jobs, earlier=earlier, graded=graded)}
+    works = [work / f"run{k}" for k in range(1, a.repeat + 1)] if a.repeat > 1 else [work]
+
+    def one(k):
+        say = (lambda t: print(f"run {k + 1}: {t}")) if a.repeat > 1 else print
+        return {"model": s.model if a.live else "offline", **measure(dataclasses.replace(s, cache_salt=f"run{k + 1}" if k else ""), works[k], a.only,
+                                                                     a.jobs, log=say, earlier=earlier, graded=graded)}
+    with ThreadPoolExecutor(a.repeat) as ex:
+        ms = list(ex.map(one, range(a.repeat)))
     reports.mkdir(exist_ok=True)
-    text = markdown(m, f"mistabra {mistabra.__version__}, model `{s.model if a.live else 'offline stand-in'}`, {m['seconds']} s. One run.", s.model if a.live else "")
-    (reports / f"{stamp}-compare.md").write_text(with_verdict(text), encoding="utf-8")
-    (reports / f"{stamp}-compare.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
-    if a.live:                             # every question and answer, for finding out why
+    texts = [markdown(m, f"mistabra {mistabra.__version__}, model `{m['model']}`, {m['seconds']} s. Run {k} of {a.repeat}.", m["model"]) for k, m in enumerate(ms, 1)]
+    top = together(ms) if a.repeat > 1 else texts[0]
+    (reports / f"{stamp}-compare.md").write_text("\n".join([with_verdict(top), *(texts if a.repeat > 1 else [])]), encoding="utf-8")
+    (reports / f"{stamp}-compare.json").write_text(json.dumps(ms if a.repeat > 1 else ms[0], ensure_ascii=False, indent=1), encoding="utf-8")
+    if a.live:
         with gzip.open(reports / f"{stamp}-compare-calls.jsonl.gz", "wt", encoding="utf-8") as f:
-            for p in sorted(work.glob("*-calls.jsonl")):
-                for line in p.read_text(encoding="utf-8").splitlines():
-                    c = json.loads(line)
-                    if not c["cached"]:
-                        f.write(json.dumps({"run": p.name.removesuffix("-calls.jsonl"), **c}, ensure_ascii=False) + "\n")
-    print(text[:text.index("## Missing causes")] + f"\nReport: {reports / f'{stamp}-compare.md'}\n\n{verdict(text)}")
+            for k, w in enumerate(works, 1):
+                for p in sorted(w.glob("*-asked.jsonl.gz")):
+                    with gzip.open(p, "rt", encoding="utf-8") as g:
+                        f.writelines(json.dumps({"repeat": k, **json.loads(line)}, ensure_ascii=False) + "\n" for line in g)
+    print((top if a.repeat > 1 else top[:top.index("## Missing causes")]) + f"\nReport: {reports / f'{stamp}-compare.md'}\n\n{verdict(top)}")
     return 0
 
 

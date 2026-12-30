@@ -23,6 +23,7 @@ from .state import State
 from .visibility import view
 
 MOST = 2                                   # proposals for one observation
+COVERS_NONE = "it does not account for everything that supports what it would replace"
 
 
 class ProposalOut(Out):
@@ -32,8 +33,9 @@ class ProposalOut(Out):
 
 
 class StepOut(Out):
-    cause: str
-    effect: str
+    first: str = Field(description="id of the entry that comes first")
+    then: str = Field(description="id of another entry, which follows from it")
+    how: str = Field(min_length=3, description="the route from one to the other, a few words")
 
 
 class ProposalsOut(Out):
@@ -41,15 +43,16 @@ class ProposalsOut(Out):
     proposals: list[ProposalOut]
 
 
-DEVELOP = Prompt("hypotheses.develop", "4",
+DEVELOP = Prompt("hypotheses.develop", "5",
     "You are a careful analyst. You read reports together that others filed apart, and you say plainly what is conjecture. " + MATERIAL
     + " Output only valid JSON.",
     "`hypotheses` are the causes considered so far for the outcome in `risk`. `supported_by` lists the observations that speak for each. Read "
     "`observations` as a whole.\n"
-    "steps, first: the pairs of entries where the `cause`, if true, would bring about, worsen or explain the `effect`, by a route that the "
-    "observations fit in time and place. Go through the entries pair by pair, also those about different things or equipment. Both are ids of "
-    "entries; that an entry leads to the outcome in `risk` is known and is no step. If there are none, return an empty list.\n"
-    "Then `proposals`: do the observations allow a better statement than the entries make apart? `context` is background. Three ways:\n"
+    "steps, before anything else: go through the entries pair by pair, above all those about different things or equipment. Could one, if "
+    "true, bring about, worsen, hide or explain the other, by a route that the observations fit in time and place? Then give both ids, `first` "
+    "and `then`, and how. That an entry leads to the outcome in `risk` is known and is no step. If there are none, return an empty list.\n"
+    "Then `proposals`: do the observations allow a better statement than the entries make apart? `context` is background. Three ways, "
+    "the first being worth most:\n"
     "- join: two or more entries are steps of ONE chain (see your `steps`), or traces of one cause. For example 'a fallen tree dams the brook', 'the mill's cellar "
     "fills with water' and 'the fuse box fails': 'a fallen tree dams the brook, which fills the mill's cellar and shorts the fuse box'. There must "
     "be a route by which one leads to the next, and the observations must fit it in time and place. That things happened in the same night is not "
@@ -57,8 +60,8 @@ DEVELOP = Prompt("hypotheses.develop", "4",
     "- merge: two or more entries say nearly the same, or one contains the other. Write the one that says it best;\n"
     "- refine: the observations show the mechanism of one entry more precisely than it is worded (who, what, by which route), or show that it works "
     "differently.\n"
-    "Not a better statement: a list or a summary ('equipment and procedures failed'), a more general wording, or one that only adds details that "
-    "change nothing.\n"
+    "Not a better statement: a list or a summary ('equipment and procedures failed'), a more general wording, or the same cause with a "
+    "figure, an hour or a name added.\n"
     "Each proposal, in this order:\n"
     "reasoning: what ties the entries together, or what makes the new wording sharper.\n"
     "replaces: the ids of the entries whose place it takes: only those of which the new text says all that matters, and whose every supporting "
@@ -66,7 +69,7 @@ DEVELOP = Prompt("hypotheses.develop", "4",
     "text: the new wording. It:\n" + ONE_CAUSE +
     "- affects the outcome in `risk`.\n"
     f"At most {MOST}, best first. Usually there is nothing to improve; then return an empty list.\n"
-    "Schema: {\"steps\":[{\"cause\":str,\"effect\":str}],\"proposals\":[{\"reasoning\":str,\"replaces\":[str],\"text\":str}]}", ProposalsOut, "reasoning")
+    "Schema: {\"steps\":[{\"first\":str,\"then\":str,\"how\":str}],\"proposals\":[{\"reasoning\":str,\"replaces\":[str],\"text\":str}]}", ProposalsOut, "reasoning")
 
 register_fake(DEVELOP.id, lambda d: {"steps": [], "proposals": []})
 
@@ -112,7 +115,7 @@ def settle(j: Journal, new: str, risk: str, *, fresh: bool) -> str:
     gap = max((st.strength(o) for o in covered), default=0.0) - st.strength(new)
     reason = ("it was not assessed against every observation" if st.unchecked(new) else
               "it does not affect the risk" if st.kind(new, risk) != "working" else
-              "it does not account for everything that supports what it would replace" if not covered else
+              COVERS_NONE if not covered else
               "it is clearly less supported than what it would replace" if gap >= st.thresholds.stands_out_margin - 1e-9 else "")
     if reason:
         j.add("replacement_withdrawn", by=MISTABRA, new=new, drop=fresh and not st.needs_approval(new), why=reason)
@@ -125,7 +128,7 @@ def settle(j: Journal, new: str, risk: str, *, fresh: bool) -> str:
 
 def develop(j: Journal, gw, risk: str, *, recorder=None) -> dict[str, str]:
     """Propose, assess and settle. Returns what became of each proposal, by hypothesis id."""
-    from .observe import new_id, study
+    from .observe import assess_new, new_id, study
     out: dict[str, str] = {}
     for p in propose(gw, j.state, risk, recorder=recorder):
         st, d = j.state, Draft(p.text, p.why, False)
@@ -147,7 +150,12 @@ def develop(j: Journal, gw, risk: str, *, recorder=None) -> dict[str, str]:
             if not old or h not in candidates(j.state, risk):
                 continue
         j.add("replacement_proposed", by=MISTABRA, why=p.why, replacement={"new": h, "old": old, "reasoning": p.why})
-        if fresh:
+        if fresh:                          # first what decides most proposals: does it cover anything? Only then is the rest worth asking
+            assess_new(j, gw, (h,), recorder=recorder)
+            if not any(j.state.covered(o, h) for o in old if o in j.state.hypotheses):
+                j.add("replacement_withdrawn", by=MISTABRA, new=h, drop=True, why=COVERS_NONE)
+                out[h] = "withdrawn"
+                continue
             study(j, gw, (h,), recorder=recorder)
         out[h] = settle(j, h, risk, fresh=fresh)
     return out

@@ -185,6 +185,31 @@ def test_called_the_same_but_with_something_of_its_own_is_no_repeat():
     assert len(kept) == 1 and not again
 
 
+def test_an_answer_that_is_too_long_is_asked_for_in_halves():
+    from mistabra.core.llm.base import LLMOutputError
+    j, asked = journal(), []
+    for n in range(8):
+        add(j, f"H{n}", f"cause number {n}", leads={"floods": 0.9})
+    c = core(support=assess(lambda o, h: 0.6))
+    real = c.gw.call
+
+    def call(task, v, **kw):
+        if task == "support.assess":
+            asked.append(len(v["hypotheses"]))
+            if asked[-1] > 3:
+                raise LLMOutputError("too long")
+        return real(task, v, **kw)
+    c.gw.call = call
+    observe(j, c.gw, obs(1))
+    assert asked == [8, 4, 2, 2, 4, 2, 2] and all(j.state.side(h).accounts_for for h in j.state.hypotheses)
+
+
+def test_a_text_that_leaves_open_which_cause_it_is_is_not_taken():
+    for text, alt, n in (("a leak or a blocked drain wets the hall", ["a leak", "a blocked drain"], 0), ("the pump fails", ["a", "b"], 1), ("a leak or two wets the hall", [], 1)):
+        fn = lambda d: {"hypotheses": [{"reasoning": "because of it", "text": text, "alternatives": alt}]}
+        assert len(observe(journal(), core(working=fn).gw, obs(1))) == n
+
+
 def test_an_observation_meets_many_hypotheses_in_answers_of_limited_length():
     j, seen = journal(), []
     for n in range(50):

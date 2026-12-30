@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from pydantic import Field
 
+from ..core.llm.base import LLMOutputError
 from ..core.llm.fake import fit_of, register_fake
 from ..core.llm.prompts import MATERIAL, Out, Prompt
 from .journal import MISTABRA, Journal
@@ -114,8 +115,22 @@ class Assessed:
 
 def assess_support(gw, st: State, new: tuple[str, ...], hypotheses: tuple[str, ...] | None = None, *, reverse: bool = False,
                    recorder=None) -> Assessed:
-    """Assess the new observations against the hypotheses (default: all that are not rejected). Records nothing.
-    `gw`: the gateway of a `Core` (`core.gw`). Pairs the model leaves out are asked for once more."""
+    """Assess the new observations against the hypotheses (default: all that are not rejected). Records nothing. `gw`: the gateway of a `Core`
+    (`core.gw`). An answer that is too long is cut off and lost: then the hypotheses are split in two and asked about apart."""
+    hs = tuple(h.id for h in st.hypotheses.values() if h.status != "rejected" and (hypotheses is None or h.id in hypotheses))
+    try:
+        return _assess(gw, st, new, hs, reverse=reverse, recorder=recorder)
+    except LLMOutputError:
+        if len(hs) < 2:
+            raise
+        k = len(hs) // 2
+        a, b = (assess_support(gw, st, new, part, reverse=reverse, recorder=recorder) for part in (hs[:k], hs[k:]))
+        return Assessed(a.signals + b.signals, a.missing + b.missing, a.source)
+
+
+def _assess(gw, st: State, new: tuple[str, ...], hypotheses: tuple[str, ...] | None = None, *, reverse: bool = False,
+                   recorder=None) -> Assessed:
+    """One question. Pairs the model leaves out are asked for once more."""
     alone: dict[tuple[str, str], Signal] = {}
     groups: dict[tuple[tuple[str, ...], str], Signal] = {}
     want = tuple(h.id for h in st.hypotheses.values() if h.status != "rejected" and (hypotheses is None or h.id in hypotheses))

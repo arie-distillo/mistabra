@@ -103,6 +103,13 @@ def test_only_what_the_new_one_says_as_well_is_replaced():
     assert develop(j, model([JOIN], same=lambda d: {"pairs": []}).gw, "floods") == {}, "no answer: nothing is replaced"
 
 
+def test_a_proposal_that_covers_nothing_costs_one_question():
+    j, seen = two(), []
+    c = model([JOIN], support=only(1), seen=seen)
+    develop(j, c.gw, "floods")
+    assert [t for t, _ in seen if t in ("link", "context", "observation.again")] == [] and set(j.state.hypotheses) == {"A", "B"}
+
+
 def test_an_analysts_hypothesis_waits_for_their_approval():
     for approve in (True, False):
         j = two(by="maya")

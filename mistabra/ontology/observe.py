@@ -37,7 +37,7 @@ class SelectOut(Out):
     relevant: bool
 
 
-SELECT = Prompt("observation.select", "1",
+SELECT = Prompt("observation.select", "2",
     "You decide which reports deserve a closer look. Others assess them later; you only make sure that nothing useful is lost. " + MATERIAL
     + " Output only valid JSON.",
     "Could `observation` matter to the outcome that `risk` describes? `context` is background; `hypotheses` are causes considered so far; `radars` "
@@ -50,6 +50,8 @@ SELECT = Prompt("observation.select", "1",
     "few steps: what goes into it, what supplies or powers it, who handles it, which systems and papers it passes through. It looks routine and "
     "nobody reports harm: that is how most causes first appear;\n"
     "  - a trigger or a condition of the outcome, natural or human, even an ordinary one;\n"
+    "  - somebody shows interest in a person, place or thing that the outcome would hit: looks at it, records it, asks about it, is near it "
+    "again; and no ordinary reason is stated. Once is enough. It may well be innocent, but that is for the others to judge;\n"
     "  - who or what was affected and who or what was not, or a test or record that rules a cause out;\n"
     "  - it bears on an entry of `hypotheses`, for or against, or answers a radar.\n"
     "- relevant: false if there is no such path: it concerns something the outcome does not depend on, or it only shows somebody openly doing "

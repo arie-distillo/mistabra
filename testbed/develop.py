@@ -112,6 +112,7 @@ def markdown(m: dict, head: str) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--live", action="store_true", help="use the model configured in MISTABRA_*")
+    ap.add_argument("--strict", action="store_true", help="end with an error if a check failed")
     ap.add_argument("--cache", help="SQLite file with answers to reuse")
     a = ap.parse_args(argv)
     reports = HERE / "reports"
@@ -127,7 +128,7 @@ def main(argv=None) -> int:
     (reports / f"{stamp}-develop.md").write_text(with_verdict(text), encoding="utf-8")
     (reports / f"{stamp}-develop.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     print(text + f"\nReport: {reports / f'{stamp}-develop.md'}\n\n{verdict(text)}")
-    return 0
+    return int(a.strict and "FAILED" in verdict(text))
 
 
 if __name__ == "__main__":

@@ -26,6 +26,26 @@ def test_both_versions_run_and_a_continued_run_counts_the_same_calls(tmp_path):
     assert "flood_control" in text and "Not complete" not in text
 
 
+def test_calls_of_an_earlier_version_in_the_same_folder_do_not_count(tmp_path):
+    first = check.measure(FAKE, tmp_path, ["flood_control"], log=QUIET)
+    log = tmp_path / "new-flood_control-calls.jsonl"
+    old = {**json.loads(log.read_text(encoding="utf-8").splitlines()[0]), "prompt": "a question of an earlier version", "cached": False}
+    log.write_text(json.dumps(old) + "\n" + log.read_text(encoding="utf-8"), encoding="utf-8")
+    again = check.measure(FAKE, tmp_path, ["flood_control"], log=QUIET)
+    assert again["new"]["calls"] == first["new"]["calls"] > 0
+
+
+def test_several_runs_are_shown_side_by_side(tmp_path):
+    ms = [check.measure(FAKE, tmp_path / str(k), ["flood_control", "cold"], log=QUIET) for k in range(3)]
+    ms[0]["gates"]["alarms"] = False
+    ms[1]["gates"]["calls"] = ms[2]["gates"]["calls"] = False
+    text = check.together(ms)
+    row = lambda name: next(r for r in text.splitlines() if name in r)
+    assert "2 of 3 | **not passed" in row("false alarm") and "1 of 3 | **not passed" in row("1.5 times")
+    ms[1]["gates"]["calls"] = True
+    assert "2 of 3 | passed" in next(r for r in check.together(ms).splitlines() if "1.5 times" in r)
+
+
 def test_main_is_paid_for_only_once(tmp_path):
     kept = json.loads((check.HERE / "data" / "main_20261230.json").read_text(encoding="utf-8"))
     assert set(kept["runs"]["main"]) == set(check.SCENARIOS)

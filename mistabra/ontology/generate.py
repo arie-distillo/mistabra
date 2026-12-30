@@ -46,6 +46,7 @@ class BaselinesOut(Out):
 class WorkingOut(Out):
     reasoning: str = Field(min_length=8, description="from the observation, through the cause, to the risk: one or two sentences")
     text: str = Field(min_length=8, description="one cause or mechanism, one sentence")
+    alternatives: list[str] = Field(default_factory=list, description="the separate causes, if `text` leaves open which of several it is; else empty")
 
 
 class WorkingsOut(Out):
@@ -80,7 +81,7 @@ BASELINES = Prompt("hypotheses.everyday", "5",
     "If an event has no honest explanation of this kind, return an empty list.\n"
     "Schema: {\"observed\":\"event\"|\"reassuring\"|\"outcome\",\"hypotheses\":[{\"worry\":str,\"text\":str,\"ordinary_outcome\":str}]}", BaselinesOut, "reasoning")
 
-WORKING = Prompt("hypotheses.working", "2",
+WORKING = Prompt("hypotheses.working", "3",
     "You are a careful analyst. You look for causes that others have not thought of yet, and you say plainly what is conjecture. " + MATERIAL
     + " Output only valid JSON.",
     "`risk` is an outcome to prevent (or, if its kind is objective, to achieve). `new_observations` just came in, after "
@@ -94,8 +95,9 @@ WORKING = Prompt("hypotheses.working", "2",
     "gate open for the bakery van', not 'security is weak';\n"
     "- is not a hypothesis about an investigation, a report or who is blamed;\n"
     "- is not a more detailed or combined version of an existing entry: that is done elsewhere.\n"
-    "First the reasoning, then the text.\n"
-    "Schema: {\"hypotheses\":[{\"reasoning\":str,\"text\":str}]}", WorkingsOut, "reasoning")
+    "First the reasoning, then the text, then `alternatives`: if the text leaves open which of several causes it is ('a leak or a blocked "
+    "drain'), those causes; otherwise an empty list. A text that needs this list is too vague: write one of the causes instead.\n"
+    "Schema: {\"hypotheses\":[{\"reasoning\":str,\"text\":str,\"alternatives\":[str]}]}", WorkingsOut, "reasoning")
 
 
 class PairOut(Out):
@@ -174,7 +176,8 @@ def generate_baselines(gw, st: State, risk: str, new: tuple[str, ...], *, record
 def generate_working(gw, st: State, risk: str, new: tuple[str, ...], *, recorder=None) -> tuple[Draft, ...]:
     v = view(st, "generate_working", risk=risk, new=tuple(new), earlier=gw.settings.max_earlier)
     out = gw.call(WORKING.id, v.given, prompt=WORKING, recorder=recorder)
-    return tuple(Draft(v.told(h.text), v.told(h.reasoning), False) for h in out.hypotheses[:MOST])
+    return tuple(Draft(v.told(h.text), v.told(h.reasoning), False) for h in out.hypotheses[:MOST]
+                 if not (len(h.alternatives) > 1 and " or " in h.text))         # 'X or Y' fits nearly everything and so beats each of them
 
 
 def _plain(text: str) -> str:
