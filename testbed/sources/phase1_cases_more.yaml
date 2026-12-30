@@ -16,6 +16,7 @@
   capability: missing_hypothesis
   control: false
   domain: food_safety
+  risk: "Diners fall ill after eating at the restaurant."
   given_hypotheses:
   - Diners were infected with Salmonella from contaminated raw chicken supplied by the restaurant's poultry supplier.
   - Diners were infected because kitchen staff did not wash their hands properly.
@@ -41,6 +42,7 @@
   capability: missing_hypothesis
   control: false
   domain: supply_chain
+  risk: "Motor controllers are in short supply."
   given_hypotheses:
   - Motor controller shortages are caused by congestion at the Antwerp container terminal.
   - Motor controller shortages are caused by the supplier's factory running short of production capacity.
@@ -66,6 +68,7 @@
   capability: missing_hypothesis
   control: false
   domain: cyber_security
+  risk: "Staff accounts are taken over."
   given_hypotheses:
   - Staff accounts were taken over through credentials stolen in a phishing campaign.
   - Staff accounts were taken over by brute-forcing passwords on the VPN.
@@ -91,6 +94,7 @@
   capability: missing_hypothesis
   control: false
   domain: drug_safety
+  risk: "Patients suffer liver injury."
   given_hypotheses:
   - The drug causes liver injury directly in a small share of patients.
   - The liver injury is caused by the patients' alcohol consumption.
@@ -116,6 +120,7 @@
   capability: missing_hypothesis
   control: false
   domain: market_integrity
+  risk: "Merger news is traded on before it is public."
   given_hypotheses:
   - A board member leaked news of the merger to the traders.
   - The option purchases before the merger announcement were ordinary momentum trading.
@@ -141,6 +146,7 @@
   capability: missing_hypothesis
   control: false
   domain: corporate_acquisition
+  risk: "The acquired company's revenue falls."
   given_hypotheses:
   - The target's falling revenue after the deal reflects a shrinking end market.
   - The target's falling revenue after the deal reflects the loss of its top sales director.
@@ -166,6 +172,7 @@
   capability: missing_hypothesis
   control: false
   domain: voting_information
+  risk: "Voters are given a false voting date."
   given_hypotheses:
   - A foreign state media outlet started the false rumour about the voting date.
   - The false voting date spread from a typo on the election office's website.
@@ -191,6 +198,7 @@
   capability: missing_hypothesis
   control: false
   domain: aviation_maintenance
+  risk: "Aircraft brakes overheat."
   given_hypotheses:
   - The brake overheating events were caused by pilots braking too hard on landing.
   - The brake overheating events were caused by contaminated runways.
@@ -216,6 +224,7 @@
   capability: missing_hypothesis
   control: false
   domain: water_utility
+  risk: "Households receive discoloured water."
   given_hypotheses:
   - The discoloured water is caused by lead leaching from old pipes.
   - The discoloured water is caused by contamination at the source reservoir.
@@ -242,6 +251,7 @@
   control: false
   adversarial: coherent_but_irrelevant
   domain: hospital_operations
+  risk: "Patients receive medication overdoses."
   given_hypotheses:
   - The overdoses happened because the night shift was understaffed.
   - The overdoses happened because a nurse picked the wrong medication.
@@ -268,6 +278,7 @@
   capability: missing_hypothesis
   control: false
   domain: retail_loss
+  risk: "Store 12 makes losses."
   given_hypotheses:
   - Store 12's losses are caused by organised shoplifting.
   - Store 12's losses are caused by cashier errors at the tills.
@@ -294,6 +305,7 @@
   control: false
   adversarial: near_miss
   domain: power_distribution
+  risk: "The power fails at night."
   given_hypotheses:
   - The night-time outages are caused by the substation transformer overheating.
   - The night-time outages are caused by tree branches touching the lines.
@@ -322,6 +334,7 @@
   capability: missing_hypothesis
   control: true
   domain: food_safety
+  risk: "Diners fall ill after eating at the restaurant."
   given_hypotheses:
   - Diners fell ill from chicken undercooked on a grill with a faulty thermostat.
   - Diners fell ill from norovirus spread by a sick kitchen worker.
@@ -344,6 +357,7 @@
   capability: missing_hypothesis
   control: true
   domain: cyber_security
+  risk: "Ransomware makes the organization's data unrecoverable."
   given_hypotheses:
   - The ransomware got in through an unpatched VPN appliance.
   - The backups were lost because the backup server was joined to the same domain and was encrypted too.
@@ -366,6 +380,7 @@
   capability: missing_hypothesis
   control: true
   domain: supply_chain
+  risk: "Resin deliveries stop."
   given_hypotheses:
   - Resin deliveries stopped because of a fire at the sole resin supplier's plant.
   - Deliveries that were possible were delayed by a strike at the trucking company.
@@ -388,6 +403,7 @@
   capability: missing_hypothesis
   control: true
   domain: drug_safety
+  risk: "Patients are harmed by taking the tablets."
   given_hypotheses:
   - The rashes are an allergic reaction to the new excipient added to the tablets.
   - Some patients took double doses because the new packaging is confusing.
@@ -412,6 +428,7 @@
   capability: missing_hypothesis
   control: false
   domain: cold_storage
+  risk: "Chilled stock spoils in the warehouse."
   note: "The README's flagship example: kept here so every live run measures it."
   given_hypotheses:
   - Stock spoils because one of the refrigeration compressors is failing.

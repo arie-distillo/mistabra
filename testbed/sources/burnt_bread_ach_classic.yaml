@@ -1,6 +1,7 @@
 ---
 name: "The Burnt Bread — Classic ACH Teaching Scenario"
 domain: operational_quality
+risk: "Bread comes out of the night-shift ovens burnt."
 description: >
   A bakery in Munich discovers that a significant proportion of its bread is
   emerging burnt from the night-shift ovens. The problem started two weeks ago

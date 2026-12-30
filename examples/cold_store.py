@@ -27,7 +27,7 @@ MISSION = MissionContext(
         "Northgate distribution centre has three cold rooms kept at 2-4 °C. Each room has its own refrigeration controller, "
         "mounted on the wall by the room's door and powered from a standard wall socket. Spoilage is checked at every "
         "morning stock count.")),),
-    risks=(Risk(id="spoilage", text="Chilled stock at the Northgate distribution centre spoils again."),),
+    risks=(Risk(id="spoilage", text="Chilled stock at the Northgate distribution centre spoils."),),
 )
 
 ANALYST = [

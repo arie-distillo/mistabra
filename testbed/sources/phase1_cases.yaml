@@ -11,6 +11,7 @@
   capability: conjunction_refutation
   control: false
   domain: industrial_quality
+  risk: "Production batches fail."
   hypothesis: Batch 404 failed because the curing temperature exceeded the 200°C maximum limit.
   data_points:
   - {id: d1, role: refuting_member, text: "The main temperature sensor for Batch 404 broke at the start of the cycle and continuously reported a stuck value of 150°C."}
@@ -29,6 +30,7 @@
   capability: conjunction_refutation
   control: false
   domain: logistics_operations
+  risk: "Shipments arrive late."
   hypothesis: Shipment TS-99 was delayed because it was routed through the high-congestion sorting hub in Chicago.
   data_points:
   - {id: d1, role: refuting_member, text: "Shipment TS-99 was transported exclusively using the electric vehicle fleet designated for short-haul operations."}
@@ -47,6 +49,7 @@
   capability: conjunction_refutation
   control: false
   domain: financial_compliance
+  risk: "Unauthorized trades are executed."
   hypothesis: Trader J. Vance executed an unauthorized transaction because he bypassed the multi-signature approval rule.
   data_points:
   - {id: d1, role: refuting_member, text: "The transaction log shows J. Vance initiated the trade sequence using Console Terminal 4."}
@@ -65,6 +68,7 @@
   control: false
   adversarial: near_miss
   domain: clinical_trials
+  risk: "Trial patients suffer severe migraines."
   hypothesis: Patient 14 experienced severe acute migraines due to an adverse allergic reaction to the experimental drug Paxilod.
   data_points:
   - {id: d1, role: distractor, text: "Patient 14 was assigned to Group C, which received the active formulation of experimental drug Paxilod."}
@@ -82,6 +86,7 @@
   capability: conjunction_refutation
   control: false
   domain: information_security
+  risk: "Data leaks from the organization's databases."
   hypothesis: The database leak occurred because an external hacker exploited an unpatched remote code execution vulnerability in the public web server.
   data_points:
   - {id: d1, role: refuting_member, text: "The public web server was physically disconnected from the local network and placed in dark storage at 06:00 AM."}
@@ -101,6 +106,7 @@
   capability: conjunction_refutation
   control: false
   domain: scientific_research
+  risk: "A deep-sea probe fails."
   hypothesis: The deep-sea probe failed because its lithium-ion battery pack ruptured due to extreme hydrostatic pressure at the trench floor.
   data_points:
   - {id: d1, role: refuting_member, text: "The probe's pressure vessel hull completely imploded during its descent at a depth of 4,000 meters."}
@@ -120,6 +126,7 @@
   capability: conjunction_refutation
   control: true
   domain: industrial_quality
+  risk: "The conveyor belt snaps."
   hypothesis: The conveyor belt snapped because it was overloaded beyond its 500 kg operational weight capacity.
   data_points:
   - {id: d1, role: distractor, text: "The automated scale at the loading zone recorded a peak cargo weight of 620 kg at 10:30 AM."}
@@ -135,6 +142,7 @@
   capability: conjunction_refutation
   control: true
   domain: logistics_operations
+  risk: "Containers are left behind."
   hypothesis: Flight Cargo-77 left behind container BX-40 because the aircraft exceeded its strict maximum takeoff weight limit.
   data_points:
   - {id: d1, role: distractor, text: "Flight Cargo-77 departed the runway with an aggregate payload total of 142,000 kilograms."}
@@ -150,6 +158,7 @@
   capability: missing_hypothesis
   control: false
   domain: industrial_quality
+  risk: "Production batches fail."
   given_hypotheses:
   - The batch failed because the chemical catalyst had expired.
   - The batch failed because the mixing speed was set too low.
@@ -176,6 +185,7 @@
   control: false
   adversarial: multi_hypothesis_fit
   domain: financial_compliance
+  risk: "Illicit funds are moved through customer accounts."
   given_hypotheses:
   - Account A engaged in classic structural layering to obscure the origin of illicit funds.
   - Account A was hijacked by an external phishing actor using compromised API tokens.
@@ -202,6 +212,7 @@
   control: false
   adversarial: coherent_but_irrelevant
   domain: logistics_operations
+  risk: "The delivery fleet stalls."
   given_hypotheses:
   - The delivery fleet stalled because the central routing server suffered a distributed denial-of-service attack.
   - The delivery fleet stalled due to a regional fuel shortage at the primary distribution depot.
@@ -227,6 +238,7 @@
   capability: missing_hypothesis
   control: false
   domain: information_security
+  risk: "Data is taken out of the organization."
   given_hypotheses:
   - The data exfiltration was achieved via an compromised SSH tunnel from a remote IP address.
   - The data exfiltration occurred when an employee physically copied files onto a decrypted USB flash drive.
@@ -251,6 +263,7 @@
   capability: missing_hypothesis
   control: true
   domain: clinical_trials
+  risk: "Patients drop out of the clinical trial."
   given_hypotheses:
   - Patient dropouts surged because the drug caused severe gastrointestinal distress.
   - Patient dropouts surged because the daily clinic check-in schedule conflicted with standard commuting hours.
@@ -268,6 +281,7 @@
   capability: missing_hypothesis
   control: true
   domain: scientific_research
+  risk: "The telescope fails its calibration."
   given_hypotheses:
   - The telescope calibration failed because the cryogenic cooling fluid leaked out completely.
   - The telescope calibration failed because the secondary mirror actuator motor burned out.
