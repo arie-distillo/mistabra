@@ -66,6 +66,7 @@ Look-back is not a separate action: a new or changed hypothesis triggers “Asse
 |---|---|---|---|
 | `signal_floor` | `MISTABRA_SIGNAL_FLOOR` | 0.2 | a signal weaker than this does not add up |
 | `baseline_band` | `MISTABRA_BASELINE_BAND` | 0.2 | a hypothesis whose effect on the risk is weaker than this is a baseline |
+| `max_earlier` | – | 60 | earlier observations shown beside a new one, where joint signals are looked for |
 | `stands_out_margin` | `MISTABRA_STANDS_OUT_MARGIN` | 0.2 | how much stronger than its best baseline a hypothesis must be to stand out |
 
 The journal records the values in force, so playback shows an earlier state with the numbers of its time.
@@ -79,6 +80,7 @@ The journal records the values in force, so playback shows an earlier state with
 | Working or baseline, trajectories, comparison | `state.py` | a baseline never changes the strength of another hypothesis |
 | Audit trail and playback | `journal.py` | any earlier state is rebuilt exactly; the rules in section 2 hold for every event |
 | What each action may see | `visibility.py` | what an action must not see is not in its input, and cannot change it |
+| Assess support | `assess.py` | what the code does with any answer; the model itself is measured by `python -m testbed.support` |
 
 These are checked on random content in `tests/test_ontology.py`, not on chosen cases.
 

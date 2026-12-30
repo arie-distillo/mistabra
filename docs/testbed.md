@@ -29,6 +29,9 @@ python -m testbed.local_model env >> .env           # points Mistabra at it
 python -m testbed.local_model check                 # real questions, and the time per call
 ```
 
+`python -m testbed.support --live` checks the assessment of the new ontology (signals from -1 to +1, joint signals) against gates set in
+advance: about 115 calls. Its material, `testbed/data/support_pairs.yaml`, must never enter a prompt.
+
 | Id | What it measures | Cases |
 | --- | --- | --- |
 | A1 | score lands in labelled bands; positives above hard negatives | a labelled set of 31 episodes, authored scenarios |

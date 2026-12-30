@@ -83,6 +83,9 @@ def _relate(st: State, by: str, name: str, raw: dict) -> State:
     old = held.get(new.key)
     _need(by != MISTABRA or old is None or old.status == "proposed" or old.version != h.version,
           f"a person has reviewed this {name}; Mistabra does not change it")
+    if by == MISTABRA and old is not None and old.author != MISTABRA and old.version == h.version:
+        # Mistabra works out the reasoning and the value of a link an analyst made. It stays the analyst's link, and keeps its Lambda mark
+        new = new.model_copy(update={"author": old.author, **({"is_lambda": old.is_lambda} if name == "support" else {})})
     return st.with_(**{attr: _put(held, new.key, new)})
 
 

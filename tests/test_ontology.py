@@ -315,6 +315,15 @@ def test_lambda_marks_an_analysts_intuition_only():
         lab().add("support_set", support={"observations": ["O"], "hypothesis": "H", "value": .5})
 
 
+def test_a_link_an_analyst_made_stays_theirs_when_mistabra_explains_it():
+    j = lab("mistabra")
+    j.add("support_set", by="maya", support={"observations": ["O"], "hypothesis": "H", "value": .5})
+    j.add("support_set", support={"observations": ["O"], "hypothesis": "H", "value": .3, "reasoning": "it was ajar"})
+    s = j.state.supports["H", ("O",)]
+    assert (s.author, s.is_lambda, s.value, s.reasoning) == ("maya", True, .3, "it was ajar")
+    assert [x["by"] for x in j.timeline()][-2:] == ["maya", "mistabra"]
+
+
 def test_rewording_asks_for_a_new_assessment_and_keeps_what_was_confirmed_in_sight():
     j = lab()
     j.add("leads_to_set", leads_to={"hypothesis": "H", "risk": "r", "value": .8, "reasoning": "x"})

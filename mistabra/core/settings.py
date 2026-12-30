@@ -98,7 +98,8 @@ class Settings:
                                             # episode is scored by its margin over the ordinary explanations and reach only)
     unconfirmed_cap: float = 0.8            # standing ceiling while nothing attached is confirmed by the analyst
     proposed_weight: float = 0.5            # weight of a `proposed` trajectory in standing; confirmed = 1, rejected = 0
-    # the ontology layer (mistabra.ontology); the present engine does not use these three
+    # the ontology layer (mistabra.ontology); the present engine does not use these four
+    max_earlier: int = 60                   # earlier observations shown beside a new one, the most recent: joint signals are looked for among them
     signal_floor: float = 0.2               # a signal weaker than this, for or against, is shown but does not add up
     baseline_band: float = 0.2              # a hypothesis whose effect on the risk is weaker than this counts as a baseline
     stands_out_margin: float = 0.2          # how much stronger than its best baseline a hypothesis must be to stand out
@@ -158,7 +159,7 @@ class Settings:
                 raise ValueError(f"{name} must be between 0 and 1, not {v}")
         if not 0.0 <= self.temperature <= 2.0:
             raise ValueError(f"temperature must be between 0 and 2, not {self.temperature}")
-        for name in ("max_trajectories", "max_baselines", "max_attached", "max_evidence", "sharpen_after", "concurrency", "max_tokens", "join_after"):
+        for name in ("max_trajectories", "max_baselines", "max_attached", "max_evidence", "sharpen_after", "concurrency", "max_tokens", "join_after", "max_earlier"):
             v = getattr(self, name)
             if not isinstance(v, int) or v < 1:
                 raise ValueError(f"{name} must be a whole number of at least 1, not {v!r}")

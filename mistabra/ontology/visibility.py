@@ -58,9 +58,10 @@ def _anyhow(texts: dict[str, str], reverse: bool = False) -> list[str]:
 
 
 def view(st: State, action: str, *, risk: str | None = None, new: tuple[str, ...] = (), hypotheses: tuple[str, ...] | None = None,
-         reverse: bool = False) -> View:
+         reverse: bool = False, earlier: int | None = None) -> View:
     """The input of one action. `new`: the observations it is about. `hypotheses`: only these (default: all it may see).
-    `reverse`: the same list the other way round, to find out how much its order matters."""
+    `reverse`: the same list the other way round, to find out how much its order matters.
+    `earlier`: at most this many observations besides the new ones, the most recent."""
     a = ACTIONS[action]
     if "risk" in a.reads and action != "link_to_risk" and risk is None:
         raise ValueError(f"{action} is about one risk")
@@ -76,6 +77,10 @@ def view(st: State, action: str, *, risk: str | None = None, new: tuple[str, ...
         given["risk"] = {"text": st.risks[risk].text, "kind": st.risks[risk].kind}
     if "observations" in a.reads:
         shown = list(new) if action == "select" else [o for o in st.observations if o in new or st.is_relevant(o, risk)]
+        if earlier is not None:
+            old = [o for o in shown if o not in new]
+            drop = set(old[:max(0, len(old) - earlier)])
+            shown = [o for o in shown if o not in drop]
         given["observations"] = []
         for n, o in enumerate(shown, 1):
             names[f"o{n}"] = o
