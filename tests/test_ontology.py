@@ -409,3 +409,14 @@ def test_the_cold_store_story_plays_back():
     assert (len(c.target.accounts_for), c.observations, c.best_baseline.hypothesis, len(c.together), len(c.causes)) == (5, 6, "N", 2, 2)
     assert c.only_target == ("alarm", "current", "test") and c.label == "stands out"
     assert set(j.at(before).hypotheses) == {"A", "N", "B", "L"} and round(j.at(before).strength("A"), 2) == 0.61
+
+
+def test_a_vaguer_larger_group_does_not_push_out_a_decisive_one():
+    from mistabra.ontology.combine import effective
+    from mistabra.ontology.types import Support
+    s = lambda obs, v: Support(hypothesis="H", observations=tuple(obs), value=v, reasoning="r")
+    pair, vague = s(["a", "b"], -1), s(["a", "b", "c"], -0.4)
+    for order in ([pair, vague], [vague, pair]):
+        assert [(x.observations, x.value) for x in effective([*order, s(["c"], 0.3)])] == [(("a", "b"), -1), (("c",), 0.3)]
+    same = s(["a", "b", "c"], -1)                 # equally strong: the larger stands for more
+    assert effective([pair, same]) == [same]

@@ -30,12 +30,12 @@ class Thresholds(Frozen):
 
 def effective(signals: Iterable[Support]) -> list[Support]:
     """The signals of ONE hypothesis that speak for it: rejected ones left out, and joint ones in place of their members. If two
-    joint signals share an observation, the larger group wins, then the stronger, then the first by name, so that no observation
-    counts twice and the answer is the same in any order."""
+    joint signals share an observation, the stronger wins, then the larger, then the first by name, so that no observation counts
+    twice, a decisive group is not pushed out by a vaguer one, and the answer is the same in any order."""
     live = {s.key: s for s in signals if s.status != "rejected"}.values()
     taken: set[str] = set()
     out = []
-    for s in sorted((s for s in live if s.joint), key=lambda s: (-len(s.observations), -abs(s.value), s.observations)):
+    for s in sorted((s for s in live if s.joint), key=lambda s: (-abs(s.value), -len(s.observations), s.observations)):
         if not taken & set(s.observations):
             taken |= set(s.observations)
             out.append(s)

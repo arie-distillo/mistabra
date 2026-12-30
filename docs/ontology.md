@@ -84,7 +84,7 @@ The journal records the values in force, so playback shows an earlier state with
 
 These are checked on random content in `tests/test_ontology.py`, not on chosen cases.
 
-Two groups can share an observation. Then the larger group counts, then the stronger one, so that no observation counts twice.
+Two groups can share an observation. Then the stronger group counts, and of two equally strong ones the larger, so that no observation counts twice.
 
 ## Appendix: six scenarios tested by hand
 
