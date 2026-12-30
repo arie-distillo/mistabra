@@ -40,12 +40,12 @@ working hypotheses for a person to read. Counted against gates set in advance: f
 known causes lead to their risk and unrelated ones do not, and conflicts with the context are noticed. At most about 500 calls, usually
 fewer. `testbed/data/context_pairs.yaml` must never enter a prompt either.
 
-`python -m testbed.develop --live` (about 25 calls) checks refining and joining on seven small cases, three of them with separate causes that
+`python -m testbed.develop --live` (about 40 calls) checks whether statements that only resemble each other are told apart, refining and joining on seven small cases, three of them with separate causes that
 must stay apart, and whether facts set aside are found again once the right hypothesis exists. The replacements themselves are played by
 `testbed.generate`. `testbed/data/develop_cases.yaml` must never enter a prompt.
 
 `python -m testbed.compare --live` runs 14 scenarios on the present engine and on the new ontology, with the same model, and judges both by the
-same rules (`--work DIR` keeps the answers, so that a stopped run continues). About 1,200 calls. The gates are listed at the top of
+same rules (`--work DIR` keeps the answers, so that a stopped run continues; `--main testbed/data/main_20261230.json` reuses main's part, which does not change). About 1,200 calls. The gates are listed at the top of
 `testbed/compare.py`. The report ends with every hypothesis of the new version; the JSON file also holds its timelines.
 
 | Id | What it measures | Cases |

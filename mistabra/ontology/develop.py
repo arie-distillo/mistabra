@@ -2,7 +2,9 @@
 
 A sharper or joined hypothesis is first a proposal. It is linked and assessed like any other, against every relevant observation, and only
 then compared with what it would replace:
-- it takes the place of an old one only if all the observations that support the old one support it too. A part it does not cover stays;
+- it takes the place of an old one only if it says everything the old one says: if the new one is true, so is the old one. So 'plan a burglary'
+  never replaces 'plan an attack', and a chain may replace its steps;
+- and only if all the observations that support the old one support it too. A part it does not cover stays;
 - if it covers none, does not affect the risk, or is clearly weaker than what it covers, it is withdrawn;
 - an analyst's hypothesis, or one the analyst confirmed, waits for their approval: `journal.add("replacement_done", by="maya", new=...)`, or
   "replacement_declined".
@@ -15,7 +17,7 @@ from pydantic import Field
 
 from ..core.llm.fake import register_fake
 from ..core.llm.prompts import MATERIAL, Out, Prompt
-from .generate import ONE_CAUSE, Draft, without_repeats
+from .generate import ABOUT_ITSELF, ONE_CAUSE, Draft, _plain, compare, repeats
 from .journal import MISTABRA, Journal
 from .state import State
 from .visibility import view
@@ -39,13 +41,14 @@ class ProposalsOut(Out):
     proposals: list[ProposalOut]
 
 
-DEVELOP = Prompt("hypotheses.develop", "2",
+DEVELOP = Prompt("hypotheses.develop", "3",
     "You are a careful analyst. You read reports together that others filed apart, and you say plainly what is conjecture. " + MATERIAL
     + " Output only valid JSON.",
     "`hypotheses` are the causes considered so far for the outcome in `risk`. `supported_by` lists the observations that speak for each. Read "
     "`observations` as a whole.\n"
     "steps, first: the pairs of entries where the `cause`, if true, would bring about, worsen or explain the `effect`, by a route that the "
-    "observations fit in time and place. Go through the entries pair by pair, also those about different things or equipment. Give ids.\n"
+    "observations fit in time and place. Go through the entries pair by pair, also those about different things or equipment. Both are ids of "
+    "entries; that an entry leads to the outcome in `risk` is known and is no step. If there are none, return an empty list.\n"
     "Then `proposals`: do the observations allow a better statement than the entries make apart? `context` is background. Three ways:\n"
     "- join: two or more entries are steps of ONE chain (see your `steps`), or traces of one cause. For example 'a fallen tree dams the brook', 'the mill's cellar "
     "fills with water' and 'the fuse box fails': 'a fallen tree dams the brook, which fills the mill's cellar and shorts the fuse box'. There must "
@@ -58,8 +61,8 @@ DEVELOP = Prompt("hypotheses.develop", "2",
     "change nothing.\n"
     "Each proposal, in this order:\n"
     "reasoning: what ties the entries together, or what makes the new wording sharper.\n"
-    "replaces: the ids of the entries whose place it takes: only those whose every supporting observation the new text accounts for as well. Leave "
-    "out an entry that has something of its own.\n"
+    "replaces: the ids of the entries whose place it takes: only those that must be true if the new text is true, and whose every supporting "
+    "observation the new text accounts for as well. Leave out an entry that has something of its own, such as another aim or another person.\n"
     "text: the new wording. It:\n" + ONE_CAUSE +
     "- affects the outcome in `risk`.\n"
     f"At most {MOST}, best first. Usually there is nothing to improve; then return an empty list.\n"
@@ -125,15 +128,21 @@ def develop(j: Journal, gw, risk: str, *, recorder=None) -> dict[str, str]:
     from .observe import new_id, study
     out: dict[str, str] = {}
     for p in propose(gw, j.state, risk, recorder=recorder):
-        old = tuple(o for o in p.old if o in j.state.hypotheses)
-        kept, again = without_repeats(gw, j.state, (Draft(p.text, p.why, False),), recorder=recorder)
+        st, d = j.state, Draft(p.text, p.why, False)
+        old = tuple(o for o in p.old if o in st.hypotheses)
+        if not old or ABOUT_ITSELF.search(p.text):
+            continue
+        said = compare(gw, st, [d], old, recorder=recorder)
+        twin = next((h.id for h in st.hypotheses.values() if _plain(h.text) == _plain(p.text)), None) or next(
+            (h for (_, h), v in said.items() if v == (True, True) and repeats(st, d, h)), None)
+        old = tuple(o for o in old if said.get((0, o), (False, False))[0])         # only what the new one says as well
         if not old:
             continue
-        if kept:
+        if twin is None:
             h, fresh = new_id(j.state), True
             j.add("hypothesis_added", by=MISTABRA, why=p.why, hypothesis={"id": h, "text": p.text})
         else:                              # an entry that exists already says it: it may take the place of the others
-            h, fresh = again[0].hypothesis, False
+            h, fresh = twin, False
             old = tuple(o for o in old if o != h)
             if not old or h not in candidates(j.state, risk):
                 continue

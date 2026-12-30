@@ -8,6 +8,7 @@ hypothesis from the baseline step that turns out to lead to the risk becomes a w
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -51,7 +52,7 @@ class WorkingsOut(Out):
     hypotheses: list[WorkingOut]
 
 
-BASELINES = Prompt("hypotheses.everyday", "4",
+BASELINES = Prompt("hypotheses.everyday", "5",
     "You know how everyday work, places and equipment behave, and you explain short reports about them. " + MATERIAL + " Output only valid JSON.",
     "You keep a list of everyday explanations. `risk` is an outcome somebody watches for (or, if its kind is objective, hopes for). "
     "`new_observations` are not yet explained by any entry in `hypotheses`, the list so far. `earlier_observations` came before. `context` is "
@@ -71,6 +72,7 @@ BASELINES = Prompt("hypotheses.everyday", "4",
     "mistake in a record or a reading is an explanation only when an observation gives a sign of one;\n"
     "- never mentions the outcome or the worry, not even to deny them: nothing like 'unrelated to any fault', 'within safe limits', 'harmless', "
     "'without consequences';\n"
+    "- says nothing about how it ended ('for a moment', 'until it was put right'): that belongs in ordinary_outcome;\n"
     "- is not a cause that would itself bring the outcome about, make it more likely, or explain how it came about. Such a cause belongs "
     "elsewhere;\n"
     "- where it honestly can, also explains earlier observations. Never stretch it for that.\n"
@@ -96,23 +98,31 @@ WORKING = Prompt("hypotheses.working", "2",
     "Schema: {\"hypotheses\":[{\"reasoning\":str,\"text\":str}]}", WorkingsOut, "reasoning")
 
 
-class SamePair(Out):
+class PairOut(Out):
     new: str
     other: str
-    reasoning: str = Field(min_length=3)
+    difference: str = Field(min_length=3, description="what one of them claims and the other does not, or 'none'")
+    new_alone: bool = Field(description="`new` could be true while `other` is false")
+    other_alone: bool = Field(description="`other` could be true while `new` is false")
 
 
-class SameOut(Out):
-    same: list[SamePair]
+class PairsOut(Out):
+    pairs: list[PairOut]
 
 
-SAME = Prompt("hypotheses.same", "1",
+COMPARE = Prompt("hypotheses.compare", "1",
     "You compare statements by what they claim, not by how they are worded. " + MATERIAL + " Output only valid JSON.",
-    "Which entries of `new` state the same cause, acting by the same route, as an entry of `others` or as another entry of `new`? Two entries "
-    "are the same only if one cannot be true while the other is false. Not the same: a similar topic, the same outcome from another cause, or "
-    "one that is narrower, broader, or contains the other as one step. For each pair: `new` is the id of the new entry, `other` the id of the "
-    "entry it repeats. Usually there is none; then return an empty list.\n"
-    "Schema: {\"same\":[{\"new\":str,\"other\":str,\"reasoning\":str}]}", SameOut, "reasoning")
+    "Compare each entry of `new` with the entries of `others`, and with the other entries of `new`. Give an entry in `pairs` only where the two "
+    "are about the same act, fault or event; leave the other pairs out. But always give one for each id in `required`, whatever it says.\n"
+    "Take a statement as a whole: who, does what, with what, to what, where, when, by which route, and what for. For each pair, in this order:\n"
+    "difference: what one of them claims and the other does not; 'none' if they only use different words.\n"
+    "new_alone: could `new` be true while `other` is false? false only if everything `other` claims is part of what `new` claims.\n"
+    "other_alone: could `other` be true while `new` is false? false only if everything `new` claims is part of what `other` claims.\n"
+    "Examples. 'The gardener leaves the tap on at night, which floods the path' and 'the tap is left on': the first cannot be true alone, the "
+    "second can. 'A boy climbs the wall to fetch his ball' and 'a boy climbs the wall to steal pears': each can be true alone, because the aim "
+    "differs. 'The path floods for a moment and dries' and 'the path stays flooded': each can be true alone, because the course differs.\n"
+    "A similar topic, method or aim is not enough. Schema: {\"pairs\":[{\"new\":str,\"other\":str,\"difference\":str,\"new_alone\":bool,"
+    "\"other_alone\":bool}]}", PairsOut, "reasoning")
 
 
 # ---------------------------------------------------------------- offline stand-ins: they show the flow and measure nothing
@@ -121,7 +131,7 @@ register_fake(BASELINES.id, lambda d: {"observed": "event", "hypotheses": [
 register_fake(WORKING.id, lambda d: {"hypotheses": [
     {"reasoning": "words in common with the risk", "text": t} for t in [claim_for(d["new_observations"][0]["text"], d["risk"]["text"])]
     if t not in {h["text"] for h in d["hypotheses"]}]})
-register_fake(SAME.id, lambda d: {"same": []})
+register_fake(COMPARE.id, lambda d: {"pairs": []})
 
 
 @dataclass(frozen=True)
@@ -162,14 +172,45 @@ def _plain(text: str) -> str:
     return " ".join(text.lower().rstrip(" .").split())
 
 
+ABOUT_ITSELF = re.compile(r"\bhypothes[ie]s\b", re.I)        # 'No new hypothesis is needed because ...': an answer about the task, not a cause
+
+
+def compare(gw, st: State, drafts: list[Draft], required: tuple[str, ...] = (), *, recorder=None) -> dict[tuple[int, str | int], tuple[bool, bool]]:
+    """How the drafts relate to the existing hypotheses and to each other: {(draft, hypothesis or other draft): (the first says everything
+    the second says, and the other way round)}. A pair that is not there has nothing in common."""
+    ids = {f"h{n}": h.id for n, h in enumerate(sorted(st.hypotheses.values(), key=lambda h: _plain(h.text)), 1)}
+    back = {h: k for k, h in ids.items()}
+    out = gw.call(COMPARE.id, {"new": [{"id": f"n{k}", "text": d.text} for k, d in enumerate(drafts, 1)],
+                               "others": [{"id": k, "text": st.hypotheses[h].text} for k, h in ids.items()],
+                               "required": [back[h] for h in required]}, prompt=COMPARE, recorder=recorder)
+    pos = {d.text: k for k, d in enumerate(drafts)} | {f"n{k}": k - 1 for k in range(1, len(drafts) + 1)}      # some models answer with the text
+    ids |= {h.text: h.id for h in st.hypotheses.values()}
+    found: dict[tuple[int, str | int], tuple[bool, bool]] = {}
+    for p in out.pairs:
+        a, b = pos.get(p.new.strip()), ids.get(p.other.strip(), pos.get(p.other.strip()))
+        if a is not None and b is not None and a != b:
+            found.setdefault((a, b), (not p.new_alone, not p.other_alone))
+    return found
+
+
+def repeats(st: State, d: Draft, h: str) -> bool:
+    """May a draft count as a repeat of this hypothesis at all? Not if the working step wrote the draft and the baseline step wrote the
+    hypothesis, and that has no effect on any risk: then the two differ in the one thing that matters, how it ends."""
+    x = st.hypotheses[h]
+    return d.independent or not x.independent or any(st.kind(h, r) != "baseline" for r in st.risks)
+
+
 def without_repeats(gw, st: State, drafts: tuple[Draft, ...], *, recorder=None) -> tuple[tuple[Draft, ...], tuple[Again, ...]]:
-    """The drafts that say something new, and those that repeat an existing hypothesis. A rejected one counts as existing: it does not come
-    back. If the two steps wrote the same thing, one draft is left, and it counts as reached independently."""
+    """The drafts that say something new, and those that repeat an existing hypothesis: each says everything the other says. A rejected one
+    counts as existing: it does not come back. If the two steps wrote the same thing, one draft is left, and it counts as reached
+    independently."""
     kept: list[Draft] = []
     again: list[Again] = []
     known = {_plain(h.text): h.id for h in st.hypotheses.values()}
     for d in drafts:
         twin = next((k for k, x in enumerate(kept) if _plain(x.text) == _plain(d.text)), None)
+        if ABOUT_ITSELF.search(d.text):
+            continue
         if _plain(d.text) in known:
             again.append(Again(known[_plain(d.text)], d))
         elif twin is not None:
@@ -178,20 +219,14 @@ def without_repeats(gw, st: State, drafts: tuple[Draft, ...], *, recorder=None) 
             kept.append(d)
     if not kept or len(kept) + len(st.hypotheses) < 2:
         return tuple(kept), tuple(again)
-    ids = {f"h{n}": h.id for n, h in enumerate(sorted(st.hypotheses.values(), key=lambda h: _plain(h.text)), 1)}
-    out = gw.call(SAME.id, {"new": [{"id": f"n{k}", "text": d.text} for k, d in enumerate(kept, 1)],
-                            "others": [{"id": k, "text": st.hypotheses[h].text} for k, h in ids.items()]}, prompt=SAME, recorder=recorder)
-    pos = {f"n{k}": k - 1 for k in range(1, len(kept) + 1)} | {d.text: k for k, d in enumerate(kept)}      # some models answer with the text
-    ids |= {h.text: h.id for h in st.hypotheses.values()}
+    same = [k for k, v in compare(gw, st, kept, recorder=recorder).items() if v == (True, True)]
     gone: set[int] = set()
-    for p in out.same:                     # first what repeats an existing hypothesis, then what repeats another draft
-        k, h = pos.get(p.new.strip()), ids.get(p.other.strip())
-        if k is not None and h is not None and k not in gone:
-            gone.add(k)
-            again.append(Again(h, kept[k]))
-    for p in out.same:
-        a, b = pos.get(p.new.strip()), pos.get(p.other.strip())
-        if a is not None and b is not None and a != b and not {a, b} & gone:
+    for a, h in same:                      # first what repeats an existing hypothesis, then what repeats another draft
+        if isinstance(h, str) and a not in gone and repeats(st, kept[a], h):
+            gone.add(a)
+            again.append(Again(h, kept[a]))
+    for a, b in same:
+        if isinstance(b, int) and not {a, b} & gone:
             keep, drop = min(a, b), max(a, b)
             kept[keep] = replace(kept[keep], independent=kept[keep].independent or kept[drop].independent)
             gone.add(drop)

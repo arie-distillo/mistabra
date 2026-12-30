@@ -1,0 +1,18 @@
+# Material for `python -m testbed.develop`: does one statement say everything the other says? Written for this check; none of it may enter a
+# prompt. a_says_b: if a is true, b must be true. b_says_a: the other way round. Both: they say the same.
+- {a: The caretaker forgets to lock the side door in the evening., b: In the evenings the side door stays unlocked because the caretaker does not think of it., a_says_b: true, b_says_a: true}
+- {a: Mice gnaw through the cable behind the freezer., b: The cable behind the freezer is bitten through by mice., a_says_b: true, b_says_a: true}
+- {a: The ferry leaves late because the crew change takes too long., b: A slow crew change delays the ferry's departure., a_says_b: true, b_says_a: true}
+- {a: The new baker uses twice as much yeast as the recipe says., b: The recipe's amount of yeast is doubled by the new baker., a_says_b: true, b_says_a: true}
+- {a: Mice gnaw through the cable behind the freezer., b: The cable behind the freezer is damaged., a_says_b: true, b_says_a: false}
+- {a: "Leaves block the gutter, so rainwater runs down the wall and soaks the plaster in the study.", b: Leaves block the gutter., a_says_b: true, b_says_a: false}
+- {a: "Leaves block the gutter, so rainwater runs down the wall and soaks the plaster in the study.", b: The plaster in the study is soaked by rainwater., a_says_b: true, b_says_a: false}
+- {a: The treasurer's nephew opened the club's letters to learn the auction bids., b: Somebody opened the club's letters., a_says_b: true, b_says_a: false}
+- {a: The swimming pool's pump stops., b: "The swimming pool's pump stops, so the chlorine is no longer spread and algae grow.", a_says_b: false, b_says_a: true}
+- {a: A rival club copies the team's training plan to sell it to a newspaper., b: A rival club copies the team's training plan to beat it in the final., a_says_b: false, b_says_a: false}
+- {a: A stranger follows the postman to find out which houses are empty., b: A stranger follows the postman to steal the parcels., a_says_b: false, b_says_a: false}
+- {a: The gardener is watering the lawn too much., b: The gardener is feeding the lawn too much., a_says_b: false, b_says_a: false}
+- {a: The bus driver collects the names of pupils to sell them to a tutor., b: The bus driver parks near the school to sell sweets to pupils., a_says_b: false, b_says_a: false}
+- {a: The oven door does not close and the bread stays raw., b: The oven door jams for a minute and the bread is baked as usual., a_says_b: false, b_says_a: false}
+- {a: Frost cracked the garden pipe on Sunday night., b: Frost cracked the greenhouse roof on Sunday night., a_says_b: false, b_says_a: false}
+- {a: "Peter Lang borrows the club's van to move his furniture.", b: "Somebody calling himself Captain borrows the club's van to move furniture.", a_says_b: false, b_says_a: false}

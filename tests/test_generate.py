@@ -24,10 +24,10 @@ def core(seen=None, **tasks):
                 seen.append((task, d))
             return fn(d)
         return f
-    names = {"triage": "observation.select", "everyday": "hypotheses.everyday", "working": "hypotheses.working", "same": "hypotheses.same",
+    names = {"triage": "observation.select", "everyday": "hypotheses.everyday", "working": "hypotheses.working", "same": "hypotheses.compare",
              "link": "risk.link", "context": "context.check", "support": "support.assess"}
     base = {"triage": judge(), "everyday": lambda d: {"observed": "event", "hypotheses": []}, "working": lambda d: {"hypotheses": []},
-            "same": lambda d: {"same": []}, "context": lambda d: {"conflicts": []}, "support": assess(lambda o, h: 0), "link": link(lambda h, r: 0)}
+            "same": lambda d: {"pairs": []}, "context": lambda d: {"conflicts": []}, "support": assess(lambda o, h: 0), "link": link(lambda h, r: 0)}
     return Core(Settings(force_fake=True), provider=FakeProvider({names[k]: wrap(k, v) for k, v in (base | tasks).items()}))
 
 
@@ -39,6 +39,10 @@ def link(value):
 def assess(value):
     return lambda d: {"together": [], "alone": [{"hypothesis": h["id"], "observation": o["id"], "reasoning": "because", "value": value(o["text"], h["text"])}
                                                 for h in d["hypotheses"] for o in d["new_observations"]]}
+
+
+def pair(new, other, new_alone=False, other_alone=False):
+    return {"new": new, "other": other, "difference": "none", "new_alone": new_alone, "other_alone": other_alone}
 
 
 def everyday(*texts):
@@ -137,9 +141,8 @@ def test_what_repeats_an_existing_hypothesis_is_not_added_again():
 
     def same(d):
         ids = {x["text"]: x["id"] for x in d["new"] + d["others"]}
-        return {"same": [{"new": ids["the pump stops working"], "other": ids["the pump fails"], "reasoning": "the same"},
-                         {"new": ids["a pipe breaks"], "other": ids["a pipe bursts"], "reasoning": "the same"},
-                         {"new": "n9", "other": "h9", "reasoning": "invented"}]}
+        return {"pairs": [pair(ids["the pump stops working"], ids["the pump fails"]), pair(ids["a pipe breaks"], ids["a pipe bursts"]),
+                          pair(ids["the roof leaks"], ids["the pump fails"], other_alone=True), pair("n9", "h9")]}
     ds = [Draft("the pump stops working", "y", True), Draft("A pipe  bursts.", "y", False), Draft("a pipe breaks", "y", False), Draft("the roof leaks", "y", False)]
     new = add_drafts(j, core(same=same).gw, ds)
     st = j.state
@@ -153,9 +156,33 @@ def test_two_steps_that_write_the_same_leave_one_hypothesis_reached_independentl
     kept, again = without_repeats(core().gw, j.state, twins)
     assert [(d.text, d.independent) for d in kept] == [("the pump fails", True)] and not again
     reworded = [Draft("the pump fails", "a", False), Draft("the pump gives up", "b", True)]
-    c = core(same=lambda d: {"same": [{"new": "n2", "other": "n1", "reasoning": "because"}, {"new": "n1", "other": "n2", "reasoning": "because"}]})
+    c = core(same=lambda d: {"pairs": [pair("n2", "n1"), pair("n1", "n2")]})
     kept, _ = without_repeats(c.gw, j.state, reworded)
     assert [(d.text, d.independent) for d in kept] == [("the pump fails", True)]
+
+
+def test_what_only_resembles_a_hypothesis_is_added():
+    j = journal()
+    add(j, "W", "a boy climbs the wall to steal pears", leads={"floods": 0.9})
+    add(j, "B", "the gate stood open for a moment", leads={"floods": 0}, independent=True)
+    ds = [Draft("a boy climbs the wall to fetch his ball", "y", False), Draft("the gate stands open all night", "y", False), Draft("No new hypothesis is needed here", "y", False)]
+
+    def fn(d):
+        o = {x["text"]: x["id"] for x in d["others"]}
+        return {"pairs": [pair("n1", o["a boy climbs the wall to steal pears"], True, True), pair("n2", o["the gate stood open for a moment"])]}
+    new = add_drafts(j, core(same=fn).gw, ds)
+    assert [j.state.hypotheses[h].text for h in new] == [d.text for d in ds[:2]], "a harmful cause is no repeat of its harmless twin"
+    kept, again = without_repeats(core(same=fn).gw, j.at(5), [ds[0], Draft("the gate stands open", "y", True)])
+    assert [a.hypothesis for a in again] == ["B"] and len(kept) == 1
+
+
+def test_an_observation_meets_many_hypotheses_in_answers_of_limited_length():
+    j, seen = journal(), []
+    for n in range(50):
+        add(j, f"H{n}", f"cause number {n}", leads={"floods": 0.9})
+    observe(j, core(seen).gw, obs(1))
+    asked = [len(d["hypotheses"]) for t, d in seen if t == "support"]
+    assert sorted(asked) == [2, 24, 24] and all(not j.state.unchecked(h) for h in j.state.hypotheses)
 
 
 def test_links_left_out_are_asked_for_once_more_and_every_risk_is_linked():
@@ -241,16 +268,16 @@ def test_no_prompt_contains_material_of_the_checks():
 
     from mistabra.ontology.assess import SUPPORT
     from mistabra.ontology.develop import DEVELOP
-    from mistabra.ontology.generate import BASELINES, SAME, WORKING
+    from mistabra.ontology.generate import BASELINES, COMPARE, WORKING
     from mistabra.ontology.link import CONTEXT, LINK
     from mistabra.ontology.observe import AGAIN, SELECT
     from testbed.scenario import discover
     words = lambda t: re.findall(r"[a-z0-9]+", t.lower())
     runs = lambda t: {tuple(w[i:i + 5]) for w in [words(t)] for i in range(len(w) - 4)}
-    prompts = [SUPPORT, BASELINES, WORKING, SAME, LINK, CONTEXT, SELECT, AGAIN, DEVELOP]
+    prompts = [SUPPORT, BASELINES, WORKING, COMPARE, LINK, CONTEXT, SELECT, AGAIN, DEVELOP]
     said = {r: p.id for p in prompts for r in runs(p.system + " " + p.instructions)}
     texts = [s.episode.text for sc in discover(include_private=False) for s in sc.steps] + [sc.final.get("missing") or "" for sc in discover(include_private=False)]
-    for f in ("support_pairs.yaml", "context_pairs.yaml", "develop_cases.yaml"):
+    for f in ("support_pairs.yaml", "context_pairs.yaml", "develop_cases.yaml", "compare_pairs.yaml"):
         def walk(x):
             for y in (x.values() if isinstance(x, dict) else x if isinstance(x, list) else ()):
                 yield from walk(y)
@@ -266,7 +293,7 @@ def scripted(everyday_leads=0.0, known=0.8, other=0.0, warn=True, keep=True, cha
     strange = {p["hypothesis"] for p in yaml.safe_load((check.HERE / "data" / "support_pairs.yaml").read_text(encoding="utf-8"))["pairs"]}
     bad = {x["conflict"]: x["document"] for x in yaml.safe_load((check.HERE / "data" / "context_pairs.yaml").read_text(encoding="utf-8"))}
     n = iter(range(10**6))
-    c = core(triage=judge(keep), everyday=lambda d: {"observed": "event", "hypotheses": [{"worry": "it matters", "text": f"everyday cause {next(n)}", "ordinary_outcome": "nothing"}]},
+    c = core(triage=judge(keep), same=lambda d: {"pairs": [pair(x["id"], h, other_alone=True) for x in d["new"] for h in d["required"]]}, everyday=lambda d: {"observed": "event", "hypotheses": [{"worry": "it matters", "text": f"everyday cause {next(n)}", "ordinary_outcome": "nothing"}]},
                 working=lambda d: working("CHAIN the door", "CHAIN the compressor")(d) if "cold store" in d["risk"]["text"] and not any(
                     h["text"] == "CHAIN door, compressor, logger" for h in d["hypotheses"]) else {"hypotheses": []},
                 support=assess(lambda o, h: 0.6 if h.startswith("CHAIN") else 0), link=link(lambda h, r: everyday_leads if h.startswith("everyday") else 0.8 if h.startswith("CHAIN") else other if h in strange else known),

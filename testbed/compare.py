@@ -2,6 +2,7 @@
 
     python -m testbed.compare                        # offline stand-in: shows the flow only
     python -m testbed.compare --live                 # with the model configured in MISTABRA_*
+    python -m testbed.compare --live --main FILE     # takes main's part from an earlier report: main does not change, so pay for it only once
     python -m testbed.compare --live --work DIR      # keeps every answer in DIR: a run that was stopped continues where it was
 
 "main" is the engine behind `Core.assess` and `Casebook`; the ontology branch does not change it, so both run from one copy of the code.
@@ -123,11 +124,11 @@ def _used(log: Path) -> dict:
     return out
 
 
-def collect(settings: Settings, work: Path, only=(), jobs: int = 4, log=print, core=Core) -> dict:
+def collect(settings: Settings, work: Path, only=(), jobs: int = 4, log=print, core=Core, earlier: dict | None = None) -> dict:
     """Both versions on every scenario. Each run has its own file of answers, so its calls are counted exactly."""
     work.mkdir(parents=True, exist_ok=True)
     by_id = {sc.id: sc for sc in discover(include_private=False)}
-    todo = [(sid, v) for sid in SCENARIOS if not only or any(o in sid for o in only) for v in RUN]
+    todo = [(sid, v) for sid in SCENARIOS if not only or any(o in sid for o in only) for v in RUN if v != "main" or earlier is None]
     t0, stop, done = time.time(), [], []
 
     def one(job):
@@ -152,7 +153,10 @@ def collect(settings: Settings, work: Path, only=(), jobs: int = 4, log=print, c
         runs = [r for r in ex.map(one, todo) if r is not None]
     if stop:
         raise SystemExit(f"Stopped: {stop[0]}\nAnswers so far are kept; run it again to continue.")
-    return {"runs": {v: {r["scenario"]: r for r in runs if r["version"] == v} for v in RUN}, "seconds": round(time.time() - t0)}
+    out = {v: {r["scenario"]: r for r in runs if r["version"] == v} for v in RUN}
+    if earlier is not None:
+        out["main"] = {sid: earlier[sid] for sid in out["new"]}
+    return {"runs": out, "seconds": round(time.time() - t0)}
 
 
 # ---------------------------------------------------------------- judging: the same rules for both versions
@@ -213,12 +217,12 @@ def gates(a: dict, b: dict, runs: dict) -> dict:
     return out
 
 
-def measure(settings: Settings, work: Path, only=(), jobs: int = 4, log=print, core=Core, grade=None) -> dict:
-    got = collect(settings, work, only, jobs, log, core)
+def measure(settings: Settings, work: Path, only=(), jobs: int = 4, log=print, core=Core, grade=None, earlier: dict | None = None) -> dict:
+    got = collect(settings, work, only, jobs, log, core, earlier)
     if grade is None:
         grade = grader.model(core(dataclasses.replace(settings, cache_path=work / "grader.sqlite", call_log=None)).gw) if settings.uses_real_llm else grader.lexical()
     a, b = (judge(got["runs"][v], grade) for v in ("main", "new"))
-    return {**got, "main": a, "new": b, "gates": gates(a, b, got["runs"]), "complete": not a["failed"] and not b["failed"]}
+    return {**got, "main": a, "new": b, "gates": gates(a, b, got["runs"]), "complete": not b["failed"]}
 
 
 # ---------------------------------------------------------------- report
@@ -229,8 +233,11 @@ def markdown(m: dict, head: str, model: str = "") -> str:
     both = lambda f: f"{f(a)} | {f(b)}"
     out = ["# The new ontology compared with main (step 5 of the change plan)", "", head, ""]
     if not m["complete"]:
-        out += ["**Not complete: some questions failed, so do not read the gates yet. Run it again; answers already given are kept.**", "",
-                *[f"- {v}, {cell(f)}" for v in ("main", "new") for f in m[v]["failed"][:10]], ""]
+        out += ["**Not complete: some questions to the new version failed, so do not read the gates yet. Run it again; answers already given are kept.**", "",
+                *[f"- {cell(f)}" for f in b["failed"][:10]], ""]
+    if a["failed"]:                        # main asks one long question; a cut-off answer costs it the whole observation, again and again
+        out += [f"main gave no usable answer for {len(a['failed'])} observations, after three more attempts each: "
+                + ", ".join(cell(f).split(": ")[1] for f in a["failed"]) + ". Its figures leave them out, its calls too.", ""]
     out += ["| | main | new | Gate for the new version | |", "| --- | --- | --- | --- | --- |"]
     if "causes" in g:
         out += [f"| Missing causes found | {both(lambda x: '%d of %d' % (sum(c['found'] for c in x['causes']), len(x['causes'])))} | at least as many | {ok('causes')} |",
@@ -284,6 +291,7 @@ def main(argv=None) -> int:
     ap.add_argument("--live", action="store_true", help="use the model configured in MISTABRA_*")
     ap.add_argument("--only", action="append", default=[], help="scenarios whose id contains this text (repeatable)")
     ap.add_argument("--work", help="folder that keeps the answers, so that a stopped run continues (default: a new one in testbed/reports)")
+    ap.add_argument("--main", help="JSON report (or testbed/data/main_*.json) to take main's part from")
     ap.add_argument("--jobs", type=int, default=4, help="scenarios at the same time (default 4)")
     ap.add_argument("--max-calls", type=int, default=600, help="stop when one scenario in one version needs more calls than this (default 600)")
     a = ap.parse_args(argv)
@@ -293,7 +301,13 @@ def main(argv=None) -> int:
     s = Settings.from_env(max_calls=a.max_calls, **({} if a.live else {"force_fake": True}))
     if a.live and not s.uses_real_llm:
         raise SystemExit("--live needs a configured model (MISTABRA_* variables or .env)")
-    m = measure(s, work, a.only, a.jobs)
+    earlier = None
+    if a.main:
+        d = json.loads(Path(a.main).read_text(encoding="utf-8"))
+        if a.live and d["model"] != s.model:
+            raise SystemExit(f"{a.main} was made with {d['model']}, not {s.model}: both versions need the same model")
+        earlier = d["runs"]["main"]
+    m = {"model": s.model if a.live else "offline", **measure(s, work, a.only, a.jobs, earlier=earlier)}
     reports.mkdir(exist_ok=True)
     text = markdown(m, f"mistabra {mistabra.__version__}, model `{s.model if a.live else 'offline stand-in'}`, {m['seconds']} s. One run.", s.model if a.live else "")
     (reports / f"{stamp}-compare.md").write_text(text, encoding="utf-8")

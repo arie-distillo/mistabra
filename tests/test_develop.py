@@ -5,7 +5,7 @@ from mistabra.ontology import Journal, NotAllowed, develop
 from mistabra.ontology.develop import candidates, propose, settle, worth_developing
 from mistabra.ontology.observe import observe, set_aside, study
 from testbed import develop as check
-from tests.test_generate import add, assess, core, journal, judge, link, obs, working
+from tests.test_generate import add, assess, core, journal, judge, link, obs, pair, working
 
 
 def proposing(*proposals):
@@ -16,7 +16,13 @@ def proposing(*proposals):
     return fn
 
 
+def says_all(d):
+    """Every new statement says all that is required of it, and more."""
+    return {"pairs": [pair(n["id"], h, other_alone=True) for n in d["new"] for h in d["required"]]}
+
+
 def model(proposals=(), support=None, seen=None, again=None, **kw):
+    kw.setdefault("same", says_all)
     c = core(seen, link=kw.pop("link", link(lambda h, r: 0.9)), support=assess(support or (lambda o, h: 0.6)), **kw)
     for task, fn in (("hypotheses.develop", proposing(*proposals)), ("observation.again", again or (lambda d: {"matters": []}))):
         def f(d, fn=fn, task=task):
@@ -81,6 +87,20 @@ def test_a_proposal_that_turns_out_no_better_is_withdrawn(kw, why):
     before = j.state.hypotheses
     assert list(develop(j, model([JOIN], **kw).gw, "floods").values()) == ["withdrawn"]
     assert j.state.hypotheses == before and not j.state.replacements and why in j.events[-1].why
+
+
+def test_only_what_the_new_one_says_as_well_is_replaced():
+    for alone, left in ((("A",), {"the drain is blocked", JOIN[0]}), (("A", "B"), {"the drain is blocked", "the pump runs all night"})):
+        j = two()
+        texts = {j.state.hypotheses[h].text for h in alone}
+
+        def fn(d):
+            t = {x["id"]: x["text"] for x in d["others"]}
+            return {"pairs": [pair("n1", h, t[h] in texts, True) for h in d["required"]]}
+        develop(j, model([JOIN], same=fn).gw, "floods")
+        assert {h.text for h in j.state.hypotheses.values()} == left
+    j = two()
+    assert develop(j, model([JOIN], same=lambda d: {"pairs": []}).gw, "floods") == {}, "no answer: nothing is replaced"
 
 
 def test_an_analysts_hypothesis_waits_for_their_approval():
@@ -160,7 +180,7 @@ def test_a_new_baseline_does_not_bring_observations_back():
 
 
 # ---------------------------------------------------------------- the check itself
-def scripted(join=True, everything=False, find=True):
+def scripted(join=True, everything=False, find=True, lax=False):
     import yaml
     cases = {x["risk"]: x for x in yaml.safe_load((check.HERE / "data" / "develop_cases.yaml").read_text(encoding="utf-8"))}
     facts = {s.episode.text for sc in check.discover(include_private=False) for s in sc.steps if s.expect.get("role") == "cluster_member"}
@@ -171,6 +191,12 @@ def scripted(join=True, everything=False, find=True):
         return proposing(("one chain of causes", old))(d) if old and (join or everything) else {"steps": [], "proposals": []}
     c = core()
     c.provider.overrides["hypotheses.develop"] = dev
+    truth = {(x["a"], x["b"]): x for x in yaml.safe_load((check.HERE / "data" / "compare_pairs.yaml").read_text(encoding="utf-8"))}
+
+    def cmp(d):
+        x = truth[d["new"][0]["text"], d["others"][0]["text"]]
+        return {"pairs": [pair("n1", "h1", not x["a_says_b"] and not lax, not x["b_says_a"] and not lax)]}
+    c.provider.overrides["hypotheses.compare"] = cmp
     c.provider.overrides["observation.again"] = lambda d: {"matters": [
         {"observation": o["id"], "hypothesis": "h1", "reasoning": "because"} for o in d["new_observations"] if find and o["text"] in facts]}
     return c
@@ -178,6 +204,6 @@ def scripted(join=True, everything=False, find=True):
 
 def test_the_check_passes_a_perfect_model_and_fails_a_spoiled_one():
     m = check.measure(scripted())
-    assert all(m["gates"].values()) and not m["failed"] and m["calls"] <= 30 and "as expected" in check.markdown(m, "x")
-    for spoiled, gate in (({"join": False}, "joined"), ({"everything": True}, "apart"), ({"find": False}, "found_again")):
+    assert all(m["gates"].values()) and not m["failed"] and m["calls"] <= 45 and "as expected" in check.markdown(m, "x")
+    for spoiled, gate in (({"join": False}, "joined"), ({"everything": True}, "apart"), ({"find": False}, "found_again"), ({"lax": True}, "compared")):
         assert [k for k, v in check.measure(scripted(**spoiled))["gates"].items() if not v] == [gate]

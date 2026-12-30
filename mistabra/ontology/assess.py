@@ -47,7 +47,7 @@ SCALE = ("The scale: +0.9 the observation states it, or can hardly be read other
          "less likely; -0.3 it cuts against a part of it; -0.6 it makes it clearly less likely; -1 if the observation is correct, the "
          "hypothesis cannot be true as worded. Use values in between.")
 
-SUPPORT = Prompt("support.assess", "2",
+SUPPORT = Prompt("support.assess", "3",
     "You assess how observations bear on hypotheses. The hypotheses come from different people. You are not told who, nor what any of them is "
     "for, and you do not guess. " + MATERIAL + " Output only valid JSON.",
     "Assess what `new_observations` show about every hypothesis in `hypotheses`. `earlier_observations` were assessed before: use them only "
@@ -58,12 +58,16 @@ SUPPORT = Prompt("support.assess", "2",
     "Monday; the reader was abroad all week: together they rule out that the reader returned it);\n"
     "- together they show less than apart, because they report the same fact twice.\n"
     "Name only the observations the step needs, state the step in the reasoning, and give the value of the whole group. Observations that "
-    "merely point the same way are not a group: they are added up elsewhere. Often there is none; then return an empty list.\n"
+    "merely point the same way, or show the same mood or aim, are not a group: they are added up elsewhere. Often there is none; then return an empty list.\n"
     "Then `alone`: one entry for EVERY pair of a new observation and a hypothesis, zero included: how much that observation, by itself, speaks "
     "for the hypothesis (+) or against it (-). First the reasoning, then the value.\n"
     "- " + SCALE + "\n"
     "- An observation speaks for a hypothesis when it makes it more likely, either as a result of it (if the library's roof leaks, wet "
     "books are to be expected) or as a condition for it (the roof repair was called off). A condition may be quite ordinary in itself.\n"
+    "- Ask what in the observation ties it to THIS hypothesis: its person, its object, or a step or trace of its act. Sharing the theme, the "
+    "place or the mood is no tie. If the hypothesis names a person, what somebody unknown did speaks for it only if the observation points to "
+    "that person. Nor is it enough that both would serve the same aim ('Anna is writing a novel': that somebody bought paper in her town is "
+    "0).\n"
     "- It speaks against a hypothesis when it contradicts it, removes something it needs, or shows that something else was the cause.\n"
     "- These are 0, not negative: it only fails to confirm the hypothesis; it rules out some other explanation; it concerns something the "
     "hypothesis does not depend on.\n"

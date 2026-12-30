@@ -197,7 +197,11 @@ def observe(j: Journal, gw, observation: Observation, *, about: tuple[str, ...] 
     if not relevant:
         return ()
     if any(h.status != "rejected" for h in j.state.hypotheses.values()):
-        record(j, assess_support(gw, j.state, (o,), recorder=recorder))
+        st = j.state
+        hs = [h.id for h in st.hypotheses.values() if h.status != "rejected"]
+        with ThreadPoolExecutor(max(1, gw.settings.concurrency)) as ex:
+            for a in list(ex.map(lambda k: assess_support(gw, st, (o,), tuple(hs[k:k + PAIRS]), recorder=recorder), range(0, len(hs), PAIRS))):
+                record(j, a)
     st = j.state
     with ThreadPoolExecutor(max(1, gw.settings.concurrency)) as ex:
         jobs = [] if about else [ex.submit(generate_working, gw, st, r, (o,), recorder=recorder) for r in relevant]
