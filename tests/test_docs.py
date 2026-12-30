@@ -40,3 +40,12 @@ def test_the_spec_names_what_there_is():
     assert len(set(kinds)) >= 8 and all(f'"{k}"' in code for k in kinds)
     assert all(hasattr(ontology, n) for n in ("Journal", "Observation", "observe", "study", "Support", "LeadsTo", "Conflict", "NotAllowed"))
     assert "joint signal" not in " ".join(d.read_text(encoding="utf-8").lower() for d in DOCS)
+
+
+def test_the_code_in_the_readme_runs(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MISTABRA_FORCE_FAKE", "1")
+    scope: dict = {}
+    exec(re.search(r"```python\n(.*?)```", (ROOT / "README.md").read_text(encoding="utf-8"), re.S)[1], scope)
+    st = scope["case"].state
+    assert st.hypotheses["H1"].is_lambda and st.supports["H1", ("o2",)].is_lambda and st.supports["H1", ("o2",)].status == "confirmed"

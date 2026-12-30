@@ -48,6 +48,25 @@ must stay apart, and whether facts set aside are found again once the right hypo
 same rules (`--work DIR` keeps the answers, so that a stopped run continues; `--main testbed/data/main_20261230.json` reuses main's part, which does not change). About 1,200 calls. The gates are listed at the top of
 `testbed/compare.py`. The report ends with every hypothesis of the new version; the JSON file also holds its timelines.
 
+### Compared with the earlier engine
+
+Until 0.9.4 Mistabra ran on another engine (`mistabra.core.engine` and `mistabra.casebook`, [its spec](mistabra_core_api_v3.md)). Both on the same 14
+scenarios with Qwen 3.5 27B, 2026-12-30; earlier engine: one run (`testbed/data/main_20261230.json`), new one: three.
+
+| | Earlier engine | New engine |
+| --- | --- | --- |
+| Causes found that the analyst missed, of 4 | 3 | 3, 3, 3 |
+| Refuted / supported hypotheses | 0.10-0.33 / 0.55-0.77 | 0.00-0.15 / 0.43-0.57 |
+| Weak signals above ordinary look-alikes, of 32 pairs | 28 | 27, 31, 30.5 |
+| Control cases with a false alarm, of 4 | 0 | 0, 0, 1 |
+| Cold store: full chain joined | no | no, no, no |
+| Observations lost to failed answers | 14 | 0, 0, 0 |
+| Working hypotheses at the end of the largest scenario | 40 | 20, 14, 20 |
+| Model calls | 573 | 924, 909, 892 |
+| Cost of a run | $0.93 | $0.81-0.89 |
+
+The table below describes `python -m testbed.run`, which measures the earlier engine.
+
 | Id | What it measures | Cases |
 | --- | --- | --- |
 | A1 | score lands in labelled bands; positives above hard negatives | a labelled set of 31 episodes, authored scenarios |
@@ -69,7 +88,7 @@ mistabra/             the library
     scoring.py        score formula, noisy-OR standing
     settings.py       provider, models, thresholds, limits
     llm/              model access (PydanticAI), cache, call log, prompts, offline fake model
-  ontology/           the new engine, a preview beside the present one (docs/mistabra_ontology_spec_v4.md)
+  ontology/           the method (docs/mistabra_ontology_spec_v4.md)
   casebook.py         the layer above: keeps a case, look-back, analyst decisions, export, SQLite
 examples/             cold_store.py, the quickstart; ontology_cold_store.py, the same idea with the new engine
 testbed/              scenarios, adapters for case files, runner, metrics, reports

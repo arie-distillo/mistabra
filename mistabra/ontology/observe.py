@@ -174,22 +174,46 @@ def study(j: Journal, gw, hypotheses: tuple[str, ...], *, recorder=None) -> None
     assess_new(j, gw, hypotheses, recorder=recorder)
 
 
-def observe(j: Journal, gw, observation: Observation, *, about: tuple[str, ...] = (), by: str | None = None, recorder=None) -> tuple[str, ...]:
-    """Take in one observation. Returns the ids of the hypotheses it led to, those that still stand.
-    `about`: hypotheses that a person (`by`) asks to have it checked against. Then it is relevant because they say so, and Mistabra answers
-    that question: it assesses, and looks for an everyday explanation to compare with, but raises no working hypotheses of its own."""
+def _may_point(j: Journal, about: tuple[str, ...], by: str | None):
     if about and (by is None or by == MISTABRA):
         raise ValueError("only a person points at a hypothesis: say who, with `by`")
     if gone := [h for h in about if h not in j.state.hypotheses]:
         raise KeyError(f"no such hypothesis: {', '.join(gone)}")
+
+
+def _point(j: Journal, o: str, about: tuple[str, ...], by: str, reason: str) -> None:
+    """A person links an observation to hypotheses: it is relevant, and the link is theirs. Its value is open (0) until it is assessed."""
+    risks = [r.id for r in j.state.risks.values() if r.active]
+    for r in [r for r in risks if any(j.state.kind(h, r) == "working" for h in about)] or risks:
+        if not j.state.is_relevant(o, r):
+            j.add("relevance_set", by=by, observation=o, risk=r, relevant=True, why=f"to be checked against {', '.join(about)}")
+    for h in about:
+        j.add("support_set", by=by, support={"observations": [o], "hypothesis": h, "value": 0, "reasoning": reason})
+
+
+def point_out(j: Journal, gw, observation: str, hypotheses: tuple[str, ...], *, by: str, reason: str = "", recorder=None) -> None:
+    """A person says that an observation already there matters for these hypotheses. As `observe(..., about=...)`, for one that is not new."""
+    _may_point(j, hypotheses, by)
+    if observation not in j.state.observations:
+        raise KeyError(f"no such observation: {observation}")
+    _point(j, observation, hypotheses, by, reason)
+    others = tuple(h.id for h in j.state.hypotheses.values() if h.status != "rejected" and observation in j.state.unchecked(h.id))
+    record(j, assess_support(gw, j.state, (observation,), tuple(dict.fromkeys((*hypotheses, *others))), recorder=recorder))
+
+
+def observe(j: Journal, gw, observation: Observation, *, about: tuple[str, ...] = (), by: str | None = None, reason: str = "", recorder=None) -> tuple[str, ...]:
+    """Take in one observation. Returns the ids of the hypotheses it led to, those that still stand.
+    `about`: hypotheses that a person (`by`) asks to have it checked against. Then it is relevant because they say so, and Mistabra answers
+    that question: it assesses, and looks for an everyday explanation to compare with, but raises no working hypotheses of its own.
+    Without a `reason` the link is an intuition: it is marked Lambda and stays theirs, and Mistabra works out the reasoning and the value."""
+    _may_point(j, about, by)
     if not any(r.active for r in j.state.risks.values()):
         raise ValueError("there is no active risk or objective to watch for")
     o = observation.id
     j.add("observation_added", by=by or MISTABRA, observation=observation)
     risks = [r.id for r in j.state.risks.values() if r.active]
     if about:
-        for r in [r for r in risks if any(j.state.kind(h, r) == "working" for h in about)] or risks:
-            j.add("relevance_set", by=by, observation=o, risk=r, relevant=True, why=f"to be checked against {', '.join(about)}")
+        _point(j, o, about, by, reason)
         risks = [r for r in risks if j.state.is_relevant(o, r)]
     with ThreadPoolExecutor(max(1, gw.settings.concurrency)) as ex:
         st = j.state

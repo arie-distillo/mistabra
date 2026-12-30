@@ -366,3 +366,22 @@ def test_an_observation_an_analyst_points_at_a_hypothesis_is_checked_without_rai
     with pytest.raises(KeyError, match="H9"):
         observe(j, c.gw, obs(2), about=("H9",), by="maya")
     assert "O2" not in j.state.observations
+
+
+def test_a_link_a_person_cannot_explain_is_marked_lambda_and_gets_its_reasoning():
+    from mistabra.ontology import point_out
+    for reason, mark in (("", True), ("the pump was louder than usual", False)):
+        j = journal()
+        c = core(triage=judge(False), link=link(lambda h, r: 0.9), support=assess(lambda o, h: 0.6))
+        j.add("hypothesis_added", by="maya", hypothesis={"id": "H1", "text": "the pump fails"})
+        study(j, c.gw, ("H1",))
+        observe(j, c.gw, obs(1), about=("H1",), by="maya", reason=reason)
+        observe(j, c.gw, obs(2))                       # set aside as irrelevant; she sees later that it matters
+        assert not j.state.is_relevant("O2")
+        point_out(j, c.gw, "O2", ("H1",), by="maya", reason=reason)
+        for o in ("O1", "O2"):
+            s = j.state.supports["H1", (o,)]
+            assert (s.author, s.is_lambda, s.value, s.reasoning, s.status) == ("maya", mark, 0.6, "because", "proposed")
+        said = [e.data["support"]["reasoning"] for e in j.events if e.kind == "support_set" and e.by == "maya"]
+        assert said == [reason, reason], "her own words stay in the journal"
+        assert j.state.side("H1").accounts_for == ("O1", "O2")

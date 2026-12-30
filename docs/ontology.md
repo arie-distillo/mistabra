@@ -1,6 +1,6 @@
 # Mistabra ontology and actions
 
-The design behind `mistabra.ontology`, the new engine (30 December 2026). How to call it, and how well it works: [spec v4](mistabra_ontology_spec_v4.md). The present engine in `mistabra.core` does not use it.
+The design behind Mistabra (30 December 2026). How to call it, and how well it works: [the specification](mistabra_ontology_spec_v4.md).
 
 Mistabra is defined by four entities, three relationships and ten actions. The ontology always shows the **current state**. How that state came about is kept in the audit trail and can be played back.
 

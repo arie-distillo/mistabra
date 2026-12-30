@@ -1,8 +1,8 @@
-# Mistabra: the new engine
+# Mistabra specification
 
-Specification v4 · 30 December 2026 · `mistabra.ontology`, version 0.14
+Version 4 · 30 December 2026 · `mistabra.ontology`, version 0.14
 
-This engine stands beside the present one (`mistabra.core` and `mistabra.casebook`, [spec v3](mistabra_core_api_v3.md)). It is a **preview**: it works end to end and is measured below, but the present engine stays the default. The reasons for the design are in [ontology.md](ontology.md); this document says what the engine does and how to call it.
+This document says what Mistabra does and how to call it. The reasons for the design are in [ontology.md](ontology.md). Version 0.x is a research preview.
 
 ## 1. What it keeps
 
@@ -60,6 +60,8 @@ A complete example that also runs without a model: [`examples/ontology_cold_stor
 |---|---|
 | `observe(j, gw, observation)` | Takes in one observation and does everything that follows from it. Returns the ids of the new hypotheses that still stand. |
 | `observe(..., about=("H1",), by="maya")` | A person asks to have it checked against `H1`. It is then relevant because they say so, and Mistabra raises no working hypotheses of its own. |
+| `observe(..., about=("H1",), by="maya", reason="...")` | The same, with her reason. Without one, the link is an intuition: it is marked Lambda and stays hers, and Mistabra works out its reasoning and value. |
+| `point_out(j, gw, "o1", ("H1",), by="maya")` | The same for an observation that is already there |
 | `study(j, gw, ("H1",))` | Links, checks and assesses a hypothesis that a person added or reworded. |
 | `j.add(kind, by=..., ...)` | Records one event. A forbidden one raises `NotAllowed`, and nothing is recorded. |
 | `j.state`, `j.at(seq)` | The state now, and as it was after event `seq` |
@@ -71,7 +73,7 @@ A complete example that also runs without a model: [`examples/ontology_cold_stor
 |---|---|
 | Add a hypothesis; without a `reason` it is marked Lambda | `hypothesis_added` |
 | Reword one; its signals must then be assessed again (`study`) | `hypothesis_reworded` |
-| Link an observation to a hypothesis; without `reasoning` the link is marked Lambda | `support_set` |
+| Link an observation to a hypothesis with a value of their own; without `reasoning` the link is marked Lambda | `support_set` |
 | Confirm, reject, or take a review back, for a hypothesis or a relationship | `reviewed` |
 | Say whether an observation is relevant to a risk | `relevance_set` |
 | Approve or decline a proposed replacement | `replacement_done`, `replacement_declined` |
@@ -134,29 +136,31 @@ The journal is an append-only list of events; the state is what follows from the
 | `unconfirmed_cap` | – | 0.8 | highest strength without a confirmed supporting signal |
 | `max_earlier` | – | 60 | earlier observations shown beside a new one, the most recent |
 
-Record them in the journal with `thresholds_set`, so that playback shows an earlier state with the numbers of its time. Model, provider and concurrency are set as for the present engine.
+Record them in the journal with `thresholds_set`, so that playback shows an earlier state with the numbers of its time. Model, provider and concurrency: see `.env.example`.
 
 ## 8. Measured
 
-Fourteen synthetic scenarios with Qwen 3.5 27B through OpenRouter, on 30 December 2026. New engine: three runs of version 0.14.0.dev13. Present engine: one run. The checks were set in advance (`python -m testbed.compare`).
+Fourteen synthetic scenarios with Qwen 3.5 27B through OpenRouter, on 30 December 2026. Three independent runs of version 0.14.0.dev13. The checks were set in advance (`python -m testbed.compare`).
 
-| Check | Present engine | New engine, 3 runs | |
-|---|---|---|---|
-| Causes found that the analyst missed (4 cases) | 3 | 3, 3, 3 | passed |
-| Refuted hypotheses below supported ones | 0.10–0.33 / 0.55–0.77 | 0.00–0.15 / 0.43–0.57 | passed |
-| Weak signals above ordinary look-alikes (32 pairs, at least 9 of 10) | 28 | 27, 31, 30.5 | passed in 2 of 3 |
-| False alarms in 4 control cases | 0 | 0, 0, 1 | not passed, see below |
-| Model calls, at most 1.5 times | 573 | 924, 909, 892 | not passed |
-| Cold store: the full chain joined in one hypothesis | no | no, no, no | not passed |
-| Observations lost to failed answers | 14 | 0, 0, 0 | |
-| Cost of a run | $0.93 | $0.81–0.89 | |
+| Check | Run 1, 2, 3 | |
+|---|---|---|
+| Causes found that the analyst missed, of 4 (at least 3) | 3, 3, 3 | passed |
+| Refuted hypotheses below supported ones | 0.00–0.15 / 0.43–0.57 | passed |
+| Weak signals above ordinary look-alikes, of 32 pairs (at least 9 of 10) | 27, 31, 30.5 | passed in 2 of 3 |
+| False alarms in 4 control cases (none) | 0, 0, 1 | not passed, see below |
+| Model calls (at most 859) | 924, 909, 892 | not passed |
+| Cold store: the full chain joined in one hypothesis | no, no, no | not passed |
+| Observations lost to failed answers | 0, 0, 0 | |
+| Cost of a run | $0.81–0.89 | |
+
+The limits of the first and fifth check come from the engine that Mistabra used before; [testbed.md](testbed.md#compared-with-the-earlier-engine) shows both.
 
 The one false alarm: Mistabra joined the analyst's two correct hypotheses about a ransomware case and added a fact from the observations. It invents no new cause, but it counts as an alarm by the rule set in advance.
 
 ## 9. Known weaknesses
 
-- **Strength doesn't rank well when there are many observations.** Supporting signals keep adding up, so many hypotheses end near 0.80, broad ones included. In the largest scenario 9 to 12 did. This must be solved before the engine becomes the default.
-- **Broad and overlapping hypotheses remain.** The largest scenario ends with 14 to 20 working hypotheses. (The present engine ends with 40.)
+- **Strength doesn't rank well when there are many observations.** Supporting signals keep adding up, so many hypotheses end near 0.80, broad ones included. In the largest scenario 9 to 12 did.
+- **Broad and overlapping hypotheses remain.** The largest scenario ends with 14 to 20 working hypotheses.
 - **Long chains are missed.** The model finds the steps, but not always what connects them.
 - **An ordinary look-alike can score.** Strong but non-violent criticism got +0.30 as a signal for an attack in every run.
 - **Runs differ**, even at temperature 0. Judge a change by several runs.
@@ -165,5 +169,5 @@ The one false alarm: Mistabra joined the analyst's two correct hypotheses about 
 ## 10. Not there yet
 
 - Deriving risks from the context: a person writes them.
-- Setting risks, context and reviews on a screen: Distillo still uses the present engine.
-- Taking over a case from the present engine's `Casebook`.
+- Measured with the new ontology: requests hidden in observations, reworded observations, and the reasoning written for intuitions.
+- A screen: this is a library.
