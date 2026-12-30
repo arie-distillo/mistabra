@@ -11,8 +11,10 @@ schema Mistabra asks for.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -30,11 +32,16 @@ class Build:
     gpu_gb: int                                   # the least GPU memory it needs, in GB as nvidia-smi reports it
     context: int                                  # tokens per request, prompt and answer together
     parallel: int                                 # requests served at once
+    memory: float = 0.92                          # share of the GPU memory vLLM may use
+    fallback: "Build | None" = None               # tried when this one does not start or does not answer sensibly
 
 
 # Qwen 3.5 27B is the model of the published measurements, so results stay comparable. Largest first.
 BUILDS = (Build("Qwen/Qwen3.5-27B-FP8", 75, 32768, 24), Build("Qwen/Qwen3.5-27B-FP8", 38, 24576, 8),
-          Build("Qwen/Qwen3.5-27B-GPTQ-Int4", 22, 16384, 4))
+          Build("Qwen/Qwen3.5-27B-GPTQ-Int4", 22, 16384, 4),
+          # a T4 (15 GB): smaller models, to try things out. Their results say little about the 27B model. The first is the stronger one; nobody
+          # has reported it on a T4 yet. The second is known to run there
+          Build("apolo13x/Qwen3.5-9B-quantized.w4a16", 14, 16384, 4, 0.88, Build("Qwen/Qwen3-8B-AWQ", 14, 16384, 4, 0.88)))
 
 
 def gpu() -> tuple[str, int]:
@@ -52,9 +59,9 @@ def pick(gb: int, model: str | None = None) -> Build:
     """The best build for this much GPU memory. Another model can be asked for by its Hugging Face id: it gets the same limits."""
     fit = next((b for b in BUILDS if gb >= b.gpu_gb), None)
     if fit is None:
-        raise SystemExit(f"This GPU has {gb} GB; Qwen 3.5 27B needs at least {BUILDS[-1].gpu_gb} GB. In Colab choose an L4 or, better, an A100 "
-                         "(Runtime > Change runtime type).")
-    return Build(model, fit.gpu_gb, fit.context, fit.parallel) if model else fit
+        raise SystemExit(f"{f'This GPU has only {gb} GB' if gb else 'There is no GPU here (a TPU does not help: these builds need a GPU)'}. "
+                         "In Colab choose a T4, or better an L4 or A100 (Runtime > Change runtime type).")
+    return Build(model, fit.gpu_gb, fit.context, fit.parallel, fit.memory) if model else fit
 
 
 def name(b: Build, thinking: bool = False) -> str:
@@ -64,7 +71,7 @@ def name(b: Build, thinking: bool = False) -> str:
 
 def command(b: Build, *, thinking: bool = False, vllm: str = "vllm") -> list[str]:
     cmd = [vllm, "serve", b.model, "--served-model-name", name(b, thinking), "--port", str(PORT), "--host", "127.0.0.1", "--max-model-len", str(b.context),
-           "--max-num-seqs", str(b.parallel), "--gpu-memory-utilization", "0.92", "--language-model-only", "--generation-config", "vllm"]
+           "--max-num-seqs", str(b.parallel), "--gpu-memory-utilization", str(b.memory), "--language-model-only", "--generation-config", "vllm"]
     # thinking on: the schema applies after the thinking. Off: no thinking at all, so nothing to separate
     return cmd + (["--reasoning-parser", "qwen3"] if thinking else ["--default-chat-template-kwargs", '{"enable_thinking": false}'])
 
@@ -84,25 +91,57 @@ def answers() -> bool:
         return False
 
 
-def serve(b: Build, *, thinking: bool = False, vllm: str = "vllm", log: Path = Path("vllm.log"), wait: float = 2400, say=print) -> subprocess.Popen:
-    """Start the server in the background and return once it answers. If it stops first, the end of its log says why."""
+def sensible(b: Build, thinking: bool = False) -> bool:
+    """One easy question. A model that a GPU's number format does not suit starts normally and then writes nonsense."""
+    ask = {"model": name(b, thinking), "temperature": 0, "max_tokens": 2000 if thinking else 20,
+           "messages": [{"role": "user", "content": "What is the capital of France? Answer with the name of the city only."}]}
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", json.dumps(ask).encode(), {"Content-Type": "application/json"})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=300) as r:
+            return "paris" in (json.loads(r.read())["choices"][0]["message"].get("content") or "").lower()
+    except (OSError, ValueError, KeyError, IndexError):
+        return False
+
+
+def stop(p: subprocess.Popen) -> None:
+    """Stop the server with the processes it started, so that the GPU memory is free again."""
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+        p.wait(60)
+    except (ProcessLookupError, subprocess.TimeoutExpired):
+        p.kill()
+
+
+def serve(b: Build, *, thinking: bool = False, vllm: str = "vllm", log: Path = Path("vllm.log"), wait: float = 2400, say=print) -> tuple[subprocess.Popen, Build]:
+    """Start the server in the background and return it, with the build that runs, once it answers sensibly. If that fails, the fallback is
+    tried; without one, the end of the log says why."""
     if answers():
         raise SystemExit(f"Something already answers on port {PORT}. Stop it first (in Colab: Runtime > Restart session).")
     say(f"starting {b.model} ({b.context} tokens per request, {b.parallel} at once); the first time it also downloads the model")
     with log.open("w") as f:
         p = subprocess.Popen(command(b, thinking=thinking, vllm=vllm), stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
     t0 = last = time.time()
+
+    def give_up(what: str):
+        stop(p)
+        lines = log.read_text(errors="replace").splitlines()
+        if b.fallback is None:
+            raise SystemExit(f"{what} The end of {log}:\n" + "\n".join(lines[-40:]))
+        kept = log.with_name(f"{log.stem}-first{log.suffix}")
+        shutil.copy(log, kept)
+        say(f"{what} Trying {b.fallback.model} instead. (The log of the first try is in {kept}.)")
+        return serve(b.fallback, thinking=thinking, vllm=vllm, log=log, wait=wait, say=say)
     while not answers():
         if p.poll() is not None or time.time() - t0 > wait:
-            p.poll() is None and p.terminate()
-            tail = "\n".join(log.read_text(errors="replace").splitlines()[-40:])
-            raise SystemExit(f"The model server did not start. The end of {log}:\n{tail}")
+            return give_up(f"{b.model} did not start.")
         if time.time() - last > 60:
             last = time.time()
             say(f"  still starting ({int((last - t0) / 60)} min)")
         time.sleep(2)
-    say(f"ready after {int(time.time() - t0)} s")
-    return p
+    if not sensible(b, thinking):
+        return give_up(f"{b.model} started, but does not answer sensibly on this GPU.")
+    say(f"ready after {int(time.time() - t0)} s: {b.model}")
+    return p, b
 
 
 def check(n: int = 16, say=print) -> dict:
@@ -154,7 +193,9 @@ def main(argv=None) -> int:
         print("\n".join(f"{k}={v}" for k, v in environment(b, thinking=a.thinking).items()))
         return 0
     print(f"GPU: {card}, {gb} GB")
-    serve(b, thinking=a.thinking, vllm=a.vllm)
+    _, used = serve(b, thinking=a.thinking, vllm=a.vllm)
+    if used != b:
+        print("Use these settings:\n" + "\n".join(f"{k}={v}" for k, v in environment(used, thinking=a.thinking).items()))
     return 0
 
 

@@ -24,7 +24,7 @@ request never hides a relevant observation. Five fast calls per observation.
 provider. On a machine with an NVIDIA GPU and vLLM (0.19 or later):
 
 ```bash
-python -m testbed.local_model serve                 # Qwen 3.5 27B in the build that fits: 22 GB of GPU memory or more
+python -m testbed.local_model serve                 # Qwen 3.5 27B in the build that fits (22 GB or more); a smaller model from 14 GB
 python -m testbed.local_model env >> .env           # points Mistabra at it
 python -m testbed.local_model check                 # real questions, and the time per call
 ```

@@ -22,7 +22,11 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self): self.out(b"{{}}")
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        assert b["model"] == model and b["tool_choice"] == "required"
+        assert b["model"] == model
+        if "tools" not in b:
+            say = "!!!!!!" if "nonsense" in model else "Paris."
+            return self.out(json.dumps({{"choices": [{{"message": {{"content": say}}}}]}}).encode())
+        assert b["tool_choice"] == "required"
         t = b["tools"][0]["function"]
         args = {{"radars": [{{"query": "q"}}]}} if "radars" in t["parameters"]["properties"] else {{"relevant": False, "confidence": 0.9, "asks_assessor": False}}
         self.out(json.dumps({{"id": "x", "object": "chat.completion", "created": 1, "model": model, "usage": {{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}},
@@ -47,8 +51,11 @@ def vllm(tmp_path, monkeypatch):
 
 def test_the_build_fits_the_gpu():
     assert [(lm.pick(gb).model.rsplit("-", 1)[1], lm.pick(gb).parallel) for gb in (22, 24, 40, 80, 96)] == [("Int4", 4), ("Int4", 4), ("FP8", 8), ("FP8", 24), ("FP8", 24)]
-    with pytest.raises(SystemExit, match="A100"):
-        lm.pick(15)
+    t4 = lm.pick(15)
+    assert "3.5-9B" in t4.model and t4.fallback.model == "Qwen/Qwen3-8B-AWQ" and lm.pick(15, "my/model").fallback is None
+    for gb, say in ((8, "only 8 GB"), (0, "TPU")):
+        with pytest.raises(SystemExit, match=say):
+            lm.pick(gb)
     assert lm.pick(40, "some/other-model") == lm.Build("some/other-model", 38, 24576, 8)
 
 
@@ -63,8 +70,9 @@ def test_the_cache_cannot_mix_up_models_or_thinking():
 
 def test_it_starts_answers_and_is_measured(vllm, tmp_path, monkeypatch):
     b = lm.pick(40)
-    p = lm.serve(b, vllm=vllm, log=tmp_path / "v.log", wait=20, say=lambda *_: None)
+    p, used = lm.serve(b, vllm=vllm, log=tmp_path / "v.log", wait=20, say=lambda *_: None)
     try:
+        assert used == b
         monkeypatch.delenv("MISTABRA_FORCE_FAKE", raising=False)
         for k, v in lm.environment(b).items():
             monkeypatch.setenv(k, v)
@@ -73,12 +81,23 @@ def test_it_starts_answers_and_is_measured(vllm, tmp_path, monkeypatch):
         with pytest.raises(SystemExit, match="already answers"):
             lm.serve(b, vllm=vllm, log=tmp_path / "w.log")
     finally:
-        p.terminate()
+        lm.stop(p)
+    assert not lm.answers()
 
 
 def test_a_server_that_stops_says_why(vllm, tmp_path):
     with pytest.raises(SystemExit, match="libcudart"):
         lm.serve(lm.Build("broken/model", 1, 1000, 1), vllm=vllm, log=tmp_path / "v.log", wait=20, say=lambda *_: None)
+
+
+@pytest.mark.parametrize("first, why", [("broken/model", "did not start"), ("nonsense/model", "does not answer sensibly")])
+def test_a_model_that_fails_makes_way_for_the_next(vllm, tmp_path, first, why):
+    said, good = [], lm.Build("good/model", 1, 1000, 1)
+    p, used = lm.serve(lm.Build(first, 1, 1000, 1, fallback=good), vllm=vllm, log=tmp_path / "v.log", wait=20, say=said.append)
+    try:
+        assert used == good and lm.answers() and any(why in x for x in said) and (tmp_path / "v-first.log").exists()
+    finally:
+        lm.stop(p)
 
 
 def test_the_notebook_is_valid_and_its_code_compiles():
