@@ -4,7 +4,8 @@
     python -m testbed.generate --live                # with the model configured in MISTABRA_*
     python -m testbed.generate --live --only cold    # only some scenarios
 
-Four scenarios are played, observation by observation, as in a real case. The report lists what was written, for a person to read:
+Refining, joining and looking again are part of the flow: for the cold store, one hypothesis at the end should account for the door, the
+compressor and the logger (gate of step 4). Four scenarios are played, observation by observation, as in a real case. The report lists what was written, for a person to read:
   baselines    does each name ONE specific everyday cause? Not a denial, a restatement or a catch-all. An everyday cause may well affect the
                risk; then it becomes a working hypothesis, and the reasoning for that should make sense. A person judges both
 Counted:
@@ -62,6 +63,19 @@ def play(core: Core, sc, log=print) -> dict:
             failed.append(f"{e.id}: {str(x)[:200]}")
         log(f"    {sc.id}: {k} of {len(sc.steps)} observations, {len(j.state.hypotheses)} hypotheses ({time.time() - t0:.0f} s)")
     st = j.state
+    texts = {e.data["hypothesis"]["id"]: e.data["hypothesis"]["text"] for e in j.events if e.kind == "hypothesis_added"}
+    moves, back = [], []
+    for e in j.events:
+        if e.kind == "replacement_proposed":
+            r = e.data["replacement"]
+            moves.append({"new": r["new"], "text": texts[r["new"]], "old": {o: texts[o] for o in r["old"]}, "why": r["reasoning"], "result": "waiting", "because": "", "gone": []})
+        elif e.kind in ("replacement_done", "replacement_withdrawn"):
+            m = next(x for x in reversed(moves) if x["new"] == e.data["new"])
+            before, after = j.at(e.seq - 1), j.at(e.seq)
+            m.update(result=e.kind.split("_")[1], because=e.why, gone=[o for o in m["old"] if o in before.hypotheses and o not in after.hypotheses],
+                     covers={o: before.side(o).accounts_for for o in m["old"] if o in before.hypotheses}, own=before.side(m["new"]).accounts_for)
+        elif e.kind == "relevance_set" and e.why.startswith("looked at again"):
+            back.append({"observation": e.data["observation"], "why": e.why})
     why = {e.data["hypothesis"]["id"]: e.why for e in j.events if e.kind == "hypothesis_added"}
     hyps = []
     for h in st.hypotheses.values():
@@ -74,7 +88,7 @@ def play(core: Core, sc, log=print) -> dict:
     return {"id": sc.id, "risks": {r.id: r.text for r in st.risks.values()}, "missing": (sc.final.get("missing") or "").strip(), "failed": failed,
             "observations": [{"id": o.id, "text": o.text, "relevant": [r for r in st.risks if st.relevance.get((o.id, r))],
                               "why": [e.why for e in j.events if e.kind == "relevance_set" and e.data["observation"] == o.id]} for o in st.observations.values()],
-            "hypotheses": hyps, "timeline": j.timeline()}
+            "hypotheses": hyps, "moves": moves, "back": back, "timeline": j.timeline()}
 
 
 def _each(core: Core, one, items: list, failed: list) -> list:
@@ -156,10 +170,14 @@ def measure(core: Core, only=(), log=print) -> dict:
     failed += [f for x in cases for f in x["failed"]]
     pairs = [(h, r) for x in cases for h in x["hypotheses"] if h["blind"] for r in x["risks"]]
     blind = {"written": sum(h["blind"] for x in cases for h in x["hypotheses"]), "n": len(pairs), "ok": sum(h["kind"][r] == "baseline" for h, r in pairs)}
+    cold = next((x for x in cases if x["id"] == "cold_store_chain"), None)
+    chain = {f"cold_store_chain-e{n}" for n in (3, 4, 6, 7)}         # the logger gap, the door, the compressor before the second gap, the alarm
+    joined = {v["new"] for x in cases for v in x["moves"] if v["result"] == "done"}
     share = lambda ok, n: n > 0 and ok >= 0.9 * n
     return {"cases": cases, "selection": s, "links": l, "context": c, "blind": blind, "failed": failed, "seconds": round(time.time() - t0), "calls": core.gw.stats["calls"],
             "gates": {"selection": share(s["kept"], s["matter"]), "known": share(l["known_ok"], l["known"]), "unrelated": share(l["other_ok"], l["other"]),
-                      "context": c["complete"] and c["wrong"] <= 1}}
+                      "context": c["complete"] and c["wrong"] <= 1,
+                      **({"chain": any(h["id"] in joined and chain <= set(h["for"]) for h in cold["hypotheses"])} if cold else {})}}
 
 
 def markdown(m: dict, head: str) -> str:
@@ -170,6 +188,7 @@ def markdown(m: dict, head: str) -> str:
            f"| Known causes lead to their risk | {l['known_ok']} of {l['known']} | 9 of 10 | {ok(g['known'])} |",
            f"| Causes from unrelated fields do not | {l['other_ok']} of {l['other']} | 9 of 10 | {ok(g['unrelated'])} |",
            f"| Warnings about the context | {c['wrong']} wrong of {c['n']} | at most 1 | {ok(g['context'])} |",
+           *([f"| Cold store: a joined hypothesis accounts for door, compressor and logger | {'yes' if g['chain'] else 'no'} | yes | {ok(g['chain'])} |"] if "chain" in g else []),
            f"| Hypotheses from the baseline step are everyday causes, rightly linked | {b['written']} to read below; {b['n'] - b['ok']} affect a risk | 9 of 10 | **for you to judge** |", ""]
     if m["failed"]:
         out += [f"**Not complete:** {len(m['failed'])} questions failed.", *[f"- {cell(f)}" for f in m["failed"][:8]], ""]
@@ -192,6 +211,12 @@ def markdown(m: dict, head: str) -> str:
                          *(["check the wording"] if h["blind"] and VAGUE.search(h["text"]) else []), *(["conflicts with the context"] if h["warnings"] else [])]
                 out.append(f"| {h['id']} | {cell(h['text'])} | {lead(h)} | {h['strength']:.2f} | {obs(h['for'])} | {obs(h['against'])} | {', '.join(notes)} |")
             out += ["" if rows else "None.", ""]
+        out += ["### Refined and joined", ""]
+        for v in x["moves"]:
+            out += [f"- **{v['new']}** {cell(v['text'])} In place of {'; '.join(f'{o} ({cell(t)})' for o, t in v['old'].items())}. {cell(v['why'])} "
+                    f"**{'Replaced ' + ', '.join(v['gone']) if v['gone'] else v['result'].capitalize()}**{': ' + cell(v['because']) if v['because'] else ''}."
+                    + (f" It accounts for {obs(v['own'])}; " + ", ".join(f"{o} for {obs(s)}" for o, s in v["covers"].items()) + "." if v.get("covers") else "")]
+        out += ["Nothing proposed." if not x["moves"] else "", *[f"- {b['observation'].split('-')[-1]} {cell(b['why'])}" for b in x["back"]], ""]
         for h in hs:
             if h["blind"] and "working" in h["kind"].values() or not h["blind"] and "working" not in h["kind"].values():
                 out += [f"- {h['id']} leads to the risk {lead(h)}: " + " ".join(cell(v["reasoning"]) for v in h["leads"].values() if v)]
@@ -207,7 +232,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--live", action="store_true", help="use the model configured in MISTABRA_*")
     ap.add_argument("--only", action="append", default=[], help=f"scenarios whose id contains this text (repeatable); default {', '.join(DEFAULT)}")
-    ap.add_argument("--max-calls", type=int, default=500, help="stop after this many model calls (default 500)")
+    ap.add_argument("--max-calls", type=int, default=700, help="stop after this many model calls (default 700)")
     ap.add_argument("--cache", help="SQLite file with answers to reuse")
     a = ap.parse_args(argv)
     reports = HERE / "reports"

@@ -32,6 +32,8 @@ def _a(title, when, reads, writes, hidden=""):
 ACTIONS: dict[str, Action] = {
     "derive_risks": _a("Derive risks", "the context is new or changed", "context", "risk"),
     "select": _a("Select relevant observations", "an observation arrives", "context risk observations working", "relevant or not", "analyst"),
+    "select_again": _a("Look again at observations set aside", "a hypothesis is new or changed", "observations working baselines", "relevant or not",
+                       "risk leads_to supports type analyst"),
     "generate_baselines": _a("Generate baseline hypotheses", "an observation is relevant and no baseline accounts for it",
                              "context risk observations baselines", "hypothesis", "working supports leads_to analyst"),
     "generate_working": _a("Generate working hypotheses", "an observation is relevant", "context risk observations working", "hypothesis",
@@ -42,7 +44,7 @@ ACTIONS: dict[str, Action] = {
     "assess_support": _a("Assess support", "an observation is relevant, or a hypothesis is new or changed",
                          "context observations working baselines", "supports", "risk leads_to supports type analyst"),
     "refine_or_join": _a("Refine or join", "several observations support the same or related hypotheses",
-                         "risk observations working supports", "a proposed replacement", "baselines analyst"),
+                         "context risk observations working supports", "a proposed replacement", "baselines analyst"),
 }
 
 
@@ -100,7 +102,7 @@ def view(st: State, action: str, *, risk: str | None = None, new: tuple[str, ...
             names[f"o{n}"] = o
             x = st.observations[o]
             given["observations"].append({"id": f"o{n}", "text": x.text, "source": x.source, "occurred": x.occurred, **({"new": True} if o in new else {})})
-        if action != "select":
+        if new and action != "select":
             # apart, not marked in one list: a small model does not notice a mark, and assesses everything it sees
             seen = given.pop("observations")
             given["earlier_observations"] = [x for x in seen if "new" not in x]

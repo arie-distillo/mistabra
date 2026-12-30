@@ -1,0 +1,135 @@
+"""Refine or join hypotheses, and carry out the replacement when the rules allow it (docs/ontology.md).
+
+A sharper or joined hypothesis is first a proposal. It is linked and assessed like any other, against every relevant observation, and only
+then compared with what it would replace:
+- it takes the place of an old one only if all the observations that support the old one support it too. A part it does not cover stays;
+- if it covers none, does not affect the risk, or is clearly weaker than what it covers, it is withdrawn;
+- an analyst's hypothesis, or one the analyst confirmed, waits for their approval: `journal.add("replacement_done", by="maya", new=...)`, or
+  "replacement_declined".
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from pydantic import Field
+
+from ..core.llm.fake import register_fake
+from ..core.llm.prompts import MATERIAL, Out, Prompt
+from .generate import ONE_CAUSE, Draft, without_repeats
+from .journal import MISTABRA, Journal
+from .state import State
+from .visibility import view
+
+MOST = 2                                   # proposals for one observation
+
+
+class ProposalOut(Out):
+    reasoning: str = Field(min_length=8, description="which observations tie the entries together, and by which route; or what makes one sharper")
+    replaces: list[str] = Field(min_length=1, description="ids of the entries whose place it takes")
+    text: str = Field(min_length=8, description="one cause or mechanism, one sentence")
+
+
+class ProposalsOut(Out):
+    proposals: list[ProposalOut]
+
+
+DEVELOP = Prompt("hypotheses.develop", "1",
+    "You are a careful analyst. You read reports together that others filed apart, and you say plainly what is conjecture. " + MATERIAL
+    + " Output only valid JSON.",
+    "`hypotheses` are the causes considered so far for the outcome in `risk`. `supported_by` lists the observations that speak for each. Read "
+    "`observations` as a whole. Do they allow a better statement than the entries make apart? `context` is background. Three ways:\n"
+    "- join: two or more entries are steps of ONE chain, or traces of one cause. For example 'a fallen tree dams the brook', 'the mill's cellar "
+    "fills with water' and 'the fuse box fails': 'a fallen tree dams the brook, which fills the mill's cellar and shorts the fuse box'. There must "
+    "be a route by which one leads to the next, and the observations must fit it in time and place. That things happened in the same night is not "
+    "enough;\n"
+    "- merge: two or more entries say nearly the same, or one contains the other. Write the one that says it best;\n"
+    "- refine: the observations show the mechanism of one entry more precisely than it is worded (who, what, by which route), or show that it works "
+    "differently.\n"
+    "Not a better statement: a list or a summary ('equipment and procedures failed'), a more general wording, or one that only adds details that "
+    "change nothing.\n"
+    "Each proposal, in this order:\n"
+    "reasoning: what ties the entries together, or what makes the new wording sharper.\n"
+    "replaces: the ids of the entries whose place it takes: only those whose every supporting observation the new text accounts for as well. Leave "
+    "out an entry that has something of its own.\n"
+    "text: the new wording. It:\n" + ONE_CAUSE +
+    "- affects the outcome in `risk`.\n"
+    f"At most {MOST}, best first. Usually there is nothing to improve; then return an empty list.\n"
+    "Schema: {\"proposals\":[{\"reasoning\":str,\"replaces\":[str],\"text\":str}]}", ProposalsOut, "reasoning")
+
+register_fake(DEVELOP.id, lambda d: {"proposals": []})
+
+
+@dataclass(frozen=True)
+class Proposal:
+    text: str
+    old: tuple[str, ...]
+    why: str
+
+
+def candidates(st: State, risk: str) -> tuple[str, ...]:
+    """Working hypotheses that something speaks for, and that no open proposal concerns."""
+    busy = {x for r in st.replacements.values() for x in (r.new, *r.old)}
+    return tuple(h for h in st.of_kind(risk, "working") if h not in busy and st.side(h).accounts_for)
+
+
+def worth_developing(st: State, risk: str, observation: str) -> bool:
+    """The new observation speaks for a working hypothesis, and it is not the only thing there is: there is something to read together."""
+    hs = candidates(st, risk)
+    mine = [h for h in hs if observation in st.side(h).accounts_for]
+    return bool(mine) and (len(hs) > 1 or any(len(st.side(h).accounts_for) > 1 for h in mine))
+
+
+def propose(gw, st: State, risk: str, *, recorder=None) -> tuple[Proposal, ...]:
+    hs = candidates(st, risk)
+    if not hs:
+        return ()
+    v = view(st, "refine_or_join", risk=risk, hypotheses=hs, earlier=gw.settings.max_earlier)
+    out = gw.call(DEVELOP.id, v.given, prompt=DEVELOP, recorder=recorder)
+    found = []
+    for p in out.proposals[:MOST]:
+        old = tuple(dict.fromkeys(h for h in map(v.id, p.replaces) if h in hs))
+        if old and not any(set(old) & set(f.old) for f in found):      # an entry gives way to one proposal at most
+            found.append(Proposal(v.told(p.text), old, v.told(p.reasoning)))
+    return tuple(found)
+
+
+def settle(j: Journal, new: str, risk: str, *, fresh: bool) -> str:
+    """Decide on a proposal once it was assessed. Returns replaced | waiting | withdrawn. `fresh`: it was written for this proposal."""
+    st = j.state
+    covered = [o for o in st.replacements[new].old if o in st.hypotheses and st.covered(o, new)]
+    gap = max((st.strength(o) for o in covered), default=0.0) - st.strength(new)
+    reason = ("it was not assessed against every observation" if st.unchecked(new) else
+              "it does not affect the risk" if st.kind(new, risk) != "working" else
+              "it does not account for everything that supports what it would replace" if not covered else
+              "it is clearly less supported than what it would replace" if gap >= st.thresholds.stands_out_margin - 1e-9 else "")
+    if reason:
+        j.add("replacement_withdrawn", by=MISTABRA, new=new, drop=fresh and not st.needs_approval(new), why=reason)
+        return "withdrawn"
+    if any(st.needs_approval(o) for o in covered):
+        return "waiting"
+    j.add("replacement_done", by=MISTABRA, new=new, why="every observation that supports what it replaces supports it too")
+    return "replaced"
+
+
+def develop(j: Journal, gw, risk: str, *, recorder=None) -> dict[str, str]:
+    """Propose, assess and settle. Returns what became of each proposal, by hypothesis id."""
+    from .observe import new_id, study
+    out: dict[str, str] = {}
+    for p in propose(gw, j.state, risk, recorder=recorder):
+        old = tuple(o for o in p.old if o in j.state.hypotheses)
+        kept, again = without_repeats(gw, j.state, (Draft(p.text, p.why, False),), recorder=recorder)
+        if not old:
+            continue
+        if kept:
+            h, fresh = new_id(j.state), True
+            j.add("hypothesis_added", by=MISTABRA, why=p.why, hypothesis={"id": h, "text": p.text})
+        else:                              # an entry that exists already says it: it may take the place of the others
+            h, fresh = again[0].hypothesis, False
+            old = tuple(o for o in old if o != h)
+            if not old or h not in candidates(j.state, risk):
+                continue
+        j.add("replacement_proposed", by=MISTABRA, why=p.why, replacement={"new": h, "old": old, "reasoning": p.why})
+        if fresh:
+            study(j, gw, (h,), recorder=recorder)
+        out[h] = settle(j, h, risk, fresh=fresh)
+    return out

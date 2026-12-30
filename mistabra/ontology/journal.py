@@ -10,6 +10,7 @@ what you get by stopping sooner. That is the audit trail and the playback.
 The rules that nobody can switch off live here, in `apply`: they hold however an event was produced.
 - Only a person reviews. Mistabra never changes something a person has reviewed.
 - A hypothesis is reworded by a person only. What Mistabra would reword, it proposes as a replacement.
+- Mistabra may withdraw its own proposal, never a person's hypothesis.
 - A replacement is carried out only when the new hypothesis was assessed against every relevant observation. It takes the place of an
   old one only if all the observations that support the old one support it too, and of an analyst's only with their approval.
 """
@@ -106,7 +107,9 @@ def apply(st: State, e: Event) -> State:
             return st.with_(observations=_put(st.observations, o.id, o))
         case "relevance_set":
             _need(d["observation"] in st.observations and d["risk"] in st.risks, "relevance needs a known observation and risk")
-            return st.with_(relevance=_put(st.relevance, (d["observation"], d["risk"]), bool(d["relevant"])))
+            k = (d["observation"], d["risk"])
+            _need(by != MISTABRA or k not in st.judged, "a person has judged this relevance; Mistabra does not change it")
+            return st.with_(relevance=_put(st.relevance, k, bool(d["relevant"])), judged=st.judged | {k} if by != MISTABRA else st.judged)
         case "hypothesis_added":
             h = Hypothesis.model_validate({**d["hypothesis"], "author": by, "version": 1, "status": "proposed"})
             _need(h.id not in st.hypotheses, f"hypothesis {h.id!r} is already there")
@@ -156,6 +159,14 @@ def apply(st: State, e: Event) -> State:
                 new = new.model_copy(update={"is_lambda": True})
             st = st.with_(replacements={k: v for k, v in st.replacements.items() if k != r.new}, hypotheses=_put(st.hypotheses, new.id, new))
             return _forget(st, gone)
+        case "replacement_withdrawn":
+            _need(d["new"] in st.replacements, f"no replacement by {d['new']!r} is proposed")
+            h = _held(st, d["new"])
+            st = st.with_(replacements={k: v for k, v in st.replacements.items() if k != h.id})
+            if not d.get("drop"):          # it existed before it was proposed: it stays
+                return st
+            _need(h.author == MISTABRA and not st.needs_approval(h.id), "a hypothesis that a person raised or reviewed is not withdrawn")
+            return _forget(st, {h.id})
         case "replacement_declined":
             _need(by != MISTABRA, "only a person declines a proposal")
             _need(d["new"] in st.replacements, f"no replacement by {d['new']!r} is proposed")
@@ -257,5 +268,6 @@ def _describe(e: Event, before: State, after: State) -> str:
             gone, kept = [o for o in old if o not in after.hypotheses], [o for o in old if o in after.hypotheses]
             return (f"{'replaced ' + ', '.join(map(name, gone)) + ' with ' if gone else 'accepted '}{name(d['new'])}"
                     + (f"; kept {', '.join(map(name, kept))}, which it does not cover" if kept else ""))
+        case "replacement_withdrawn": return f"withdrew the proposal of {name(d['new'])}"
         case "replacement_declined": return f"declined {name(d['new'])}"
     return e.kind

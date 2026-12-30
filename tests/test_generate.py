@@ -240,16 +240,17 @@ def test_no_prompt_contains_material_of_the_checks():
     import yaml
 
     from mistabra.ontology.assess import SUPPORT
+    from mistabra.ontology.develop import DEVELOP
     from mistabra.ontology.generate import BASELINES, SAME, WORKING
     from mistabra.ontology.link import CONTEXT, LINK
-    from mistabra.ontology.observe import SELECT
+    from mistabra.ontology.observe import AGAIN, SELECT
     from testbed.scenario import discover
     words = lambda t: re.findall(r"[a-z0-9]+", t.lower())
     runs = lambda t: {tuple(w[i:i + 5]) for w in [words(t)] for i in range(len(w) - 4)}
-    prompts = [SUPPORT, BASELINES, WORKING, SAME, LINK, CONTEXT, SELECT]
+    prompts = [SUPPORT, BASELINES, WORKING, SAME, LINK, CONTEXT, SELECT, AGAIN, DEVELOP]
     said = {r: p.id for p in prompts for r in runs(p.system + " " + p.instructions)}
     texts = [s.episode.text for sc in discover(include_private=False) for s in sc.steps] + [sc.final.get("missing") or "" for sc in discover(include_private=False)]
-    for f in ("support_pairs.yaml", "context_pairs.yaml"):
+    for f in ("support_pairs.yaml", "context_pairs.yaml", "develop_cases.yaml"):
         def walk(x):
             for y in (x.values() if isinstance(x, dict) else x if isinstance(x, list) else ()):
                 yield from walk(y)
@@ -260,16 +261,20 @@ def test_no_prompt_contains_material_of_the_checks():
 
 
 # ---------------------------------------------------------------- the check itself
-def scripted(everyday_leads=0.0, known=0.8, other=0.0, warn=True, keep=True):
+def scripted(everyday_leads=0.0, known=0.8, other=0.0, warn=True, keep=True, chain=True):
     import yaml
     strange = {p["hypothesis"] for p in yaml.safe_load((check.HERE / "data" / "support_pairs.yaml").read_text(encoding="utf-8"))["pairs"]}
     bad = {x["conflict"]: x["document"] for x in yaml.safe_load((check.HERE / "data" / "context_pairs.yaml").read_text(encoding="utf-8"))}
     n = iter(range(10**6))
-    return core(triage=judge(keep), everyday=lambda d: {"observed": "event", "hypotheses": [{"worry": "it matters", "text": f"everyday cause {next(n)}", "ordinary_outcome": "nothing"}]},
-                working=lambda d: {"hypotheses": []},
-                link=link(lambda h, r: everyday_leads if h.startswith("everyday") else other if h in strange else known),
+    c = core(triage=judge(keep), everyday=lambda d: {"observed": "event", "hypotheses": [{"worry": "it matters", "text": f"everyday cause {next(n)}", "ordinary_outcome": "nothing"}]},
+                working=lambda d: working("CHAIN the door", "CHAIN the compressor")(d) if "cold store" in d["risk"]["text"] and not any(
+                    h["text"] == "CHAIN all of it" for h in d["hypotheses"]) else {"hypotheses": []},
+                support=assess(lambda o, h: 0.6 if h.startswith("CHAIN") else 0), link=link(lambda h, r: everyday_leads if h.startswith("everyday") else 0.8 if h.startswith("CHAIN") else other if h in strange else known),
                 context=lambda d: {"conflicts": [{"hypothesis": h["id"], "quote": d["context"][0]["text"][:30], "kind": "fact", "reasoning": "because"}
                                                  for h in d["hypotheses"] if warn and h["text"] in bad]})
+    c.provider.overrides["hypotheses.develop"] = lambda d: {"proposals": [
+        {"reasoning": "one leads to the other", "replaces": [h["id"] for h in d["hypotheses"]], "text": "CHAIN all of it"}] if chain and len(d["hypotheses"]) > 1 else []}
+    return c
 
 
 def test_a_perfect_model_passes_every_gate_and_the_report_shows_what_to_read():
@@ -279,7 +284,7 @@ def test_a_perfect_model_passes_every_gate_and_the_report_shows_what_to_read():
     assert "for you to judge" in text and "everyday cause" in text and "None." in text
 
 
-@pytest.mark.parametrize("spoiled, gate", [({"known": 0.1}, "known"), ({"other": -0.4}, "unrelated"), ({"warn": False}, "context"), ({"keep": False}, "selection")])
+@pytest.mark.parametrize("spoiled, gate", [({"known": 0.1}, "known"), ({"other": -0.4}, "unrelated"), ({"warn": False}, "context"), ({"keep": False}, "selection"), ({"chain": False}, "chain")])
 def test_a_spoiled_model_fails_the_gate_meant_for_it(spoiled, gate):
     g = check.measure(scripted(**spoiled), log=lambda *_: None)["gates"]
-    assert [k for k, v in g.items() if not v] == [gate]
+    assert [k for k, v in g.items() if not v] == ([gate, "chain"] if gate == "selection" else [gate])       # nothing kept: nothing to join

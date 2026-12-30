@@ -49,6 +49,7 @@ class State:
     risks: dict[str, Risk] = field(default_factory=dict)
     observations: dict[str, Observation] = field(default_factory=dict)
     relevance: dict[tuple[str, str], bool] = field(default_factory=dict)      # (observation, risk)
+    judged: frozenset[tuple[str, str]] = frozenset()                          # relevance decided by a person: Mistabra does not change it
     hypotheses: dict[str, Hypothesis] = field(default_factory=dict)           # those that exist now
     supports: dict[tuple, Support] = field(default_factory=dict)
     leads: dict[tuple, LeadsTo] = field(default_factory=dict)

@@ -7,9 +7,9 @@
 2. assess        it, against every hypothesis there is, working and baseline alike, in one unlabelled list
 3. generate      an everyday explanation if no baseline accounts for it, and working hypotheses. Neither step sees the other's
 4. link, check   the new hypotheses to the risks, which decides what they are, and against the context
-5. assess        the new hypotheses, against every relevant observation
-
-Refining and joining are not done yet (step 4 of the change plan).
+5. look again    at observations set aside earlier: a new hypothesis can show why one of them matters
+6. assess        the new hypotheses, against every relevant observation
+7. develop       refine or join working hypotheses, if the observation speaks for one of them (develop.py)
 """
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ from pydantic import Field
 from ..core.llm.fake import overlap, register_fake
 from ..core.llm.prompts import MATERIAL, Out, Prompt
 from .assess import assess_support, record
-from .generate import MOST, generate_baselines, generate_working, needs_baseline, without_repeats
+from .develop import develop, worth_developing
+from .generate import generate_baselines, generate_working, needs_baseline, without_repeats
 from .journal import MISTABRA, Journal
 from .link import check_context, link_to_risk, record_conflicts, record_links
 from .state import State
@@ -73,7 +74,49 @@ def select(gw, st: State, observation: str, risk: str, *, recorder=None) -> tupl
     return out.relevant, v.told(out.reasoning)
 
 
-def _name(st: State) -> str:
+class BearsOut(Out):
+    observation: str
+    hypothesis: str
+    reasoning: str = Field(min_length=3, description="one sentence: how the observation speaks for or against the hypothesis")
+
+
+class AgainOut(Out):
+    matters: list[BearsOut]
+
+
+AGAIN = Prompt("observation.again", "1",
+    "You go through reports that were set aside, because something new has come up. " + MATERIAL + " Output only valid JSON.",
+    "`new_observations` were set aside earlier as irrelevant. `hypotheses` came up since then. Which of these observations matter now, because "
+    "they speak for or against one of the hypotheses?\n"
+    "An observation matters if it is a step of the mechanism, supplies a condition or an opportunity for it, shows a trace of it, or rules it out. "
+    "It may be an ordinary fact that says nothing by itself. It does not matter if it only concerns the same place, people or subject.\n"
+    "List each pair that matters; leave out the rest. Often there is none; then return an empty list. Use the ids as given.\n"
+    "Schema: {\"matters\":[{\"observation\":str,\"hypothesis\":str,\"reasoning\":str}]}", AgainOut, "fast")
+
+register_fake(AGAIN.id, lambda d: {"matters": []})
+
+
+def set_aside(st: State) -> tuple[str, ...]:
+    """Observations that Mistabra judged irrelevant to every risk. One that a person set aside stays there."""
+    return tuple(o for o in st.observations if not st.is_relevant(o) and any(ob == o for ob, _ in st.relevance)
+                 and not any(ob == o for ob, _ in st.judged))
+
+
+def look_again(gw, st: State, hypotheses: tuple[str, ...], *, recorder=None) -> dict[str, tuple[str, str]]:
+    """Observations set aside that bear on one of these hypotheses: {observation: (hypothesis, why)}."""
+    left = set_aside(st)[-gw.settings.max_earlier:]
+    if not left or not hypotheses:
+        return {}
+    v = view(st, "select_again", new=left, hypotheses=hypotheses, earlier=0)
+    found: dict[str, tuple[str, str]] = {}
+    for m in gw.call(AGAIN.id, v.given, prompt=AGAIN, recorder=recorder).matters:
+        o, h = v.id(m.observation), v.id(m.hypothesis)
+        if o in left and h in hypotheses:
+            found.setdefault(o, (h, v.told(m.reasoning)))
+    return found
+
+
+def new_id(st: State) -> str:
     n = len(st.hypotheses) + 1
     while f"M{n}" in st.hypotheses:
         n += 1
@@ -81,7 +124,7 @@ def _name(st: State) -> str:
 
 
 def assess_new(j: Journal, gw, hypotheses: tuple[str, ...], *, recorder=None) -> None:
-    """New or reworded hypotheses against every relevant observation they were not yet assessed against."""
+    """These hypotheses against every relevant observation they were not yet assessed against."""
     st = j.state
     left = tuple(dict.fromkeys(o for h in hypotheses for o in st.unchecked(h)))
     size = max(1, PAIRS // max(1, len(hypotheses)))
@@ -100,7 +143,7 @@ def add_drafts(j: Journal, gw, drafts, *, recorder=None) -> tuple[str, ...]:
             j.add("reached_independently", by=MISTABRA, hypothesis=h.id, why=a.draft.why)
     ids = []
     for d in kept:
-        ids.append(_name(j.state))
+        ids.append(new_id(j.state))
         j.add("hypothesis_added", by=MISTABRA, why=d.why, hypothesis={"id": ids[-1], "text": d.text, "independent": d.independent})
     study(j, gw, tuple(ids), recorder=recorder)
     return tuple(ids)
@@ -115,11 +158,22 @@ def study(j: Journal, gw, hypotheses: tuple[str, ...], *, recorder=None) -> None
         links, found = ex.submit(link_to_risk, gw, st, hypotheses, recorder=recorder), ex.submit(check_context, gw, st, hypotheses, recorder=recorder)
         record_links(j, links.result(), why=f"risk.link, {model}")
         record_conflicts(j, found.result(), why=f"context.check, {model}")
+    st = j.state
+    risks = [r.id for r in st.risks.values() if r.active]
+    working = {h: [r for r in risks if st.kind(h, r) == "working"] for h in hypotheses}
+    back = look_again(gw, st, tuple(h for h in hypotheses if working[h]), recorder=recorder)
+    for o, (h, why) in back.items():
+        for r in working[h]:
+            j.add("relevance_set", by=MISTABRA, observation=o, risk=r, relevant=True, why=f"looked at again because of {h}: {why}")
+    if back:                               # it counts for or against every hypothesis, baselines included, not only the one that brought it back
+        others = tuple(h.id for h in st.hypotheses.values() if h.status != "rejected" and h.id not in hypotheses)
+        if others:
+            assess_new(j, gw, others, recorder=recorder)
     assess_new(j, gw, hypotheses, recorder=recorder)
 
 
 def observe(j: Journal, gw, observation: Observation, *, recorder=None) -> tuple[str, ...]:
-    """Take in one observation. Returns the ids of the hypotheses it led to."""
+    """Take in one observation. Returns the ids of the hypotheses it led to, those that still stand."""
     if not any(r.active for r in j.state.risks.values()):
         raise ValueError("there is no active risk or objective to watch for")
     o = observation.id
@@ -139,4 +193,8 @@ def observe(j: Journal, gw, observation: Observation, *, recorder=None) -> tuple
         jobs = [ex.submit(generate_working, gw, st, r, (o,), recorder=recorder) for r in relevant]
         jobs += [ex.submit(generate_baselines, gw, st, r, (o,), recorder=recorder) for r in relevant if needs_baseline(st, r, o)]
         drafts = [d for x in jobs for d in x.result()]
-    return add_drafts(j, gw, drafts, recorder=recorder)
+    ids = add_drafts(j, gw, drafts, recorder=recorder)
+    for r in relevant:
+        if worth_developing(j.state, r, o):
+            develop(j, gw, r, recorder=recorder)
+    return tuple(h for h in ids if h in j.state.hypotheses)

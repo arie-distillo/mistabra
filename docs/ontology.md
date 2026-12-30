@@ -36,7 +36,7 @@ Every relationship also carries its reasoning, its author and a status: proposed
 2. **Values are independent.** A signal rates one hypothesis only. A good fit scores high even when a baseline fits as well.
 3. **Combining is not adding or averaging.** One clear −1 nearly eliminates a hypothesis; one +1 does not prove it. Signals nobody has reviewed count less. Signals weaker than 0.2 are shown but do not add up (setting `signal_floor`).
 4. **Compare across all observations.** A baseline never lowers the strength of a hypothesis. The two are shown side by side, compared by how many observations each one accounts for, and how strongly.
-5. **Refining or joining replaces.** The new hypothesis is assessed against every earlier observation. An original is removed only if all the observations that supported it also support the new one.
+5. **Refining or joining replaces.** The new hypothesis is assessed against every earlier observation. An original is removed only if all the observations that supported it also support the new one. A proposal that covers no original, has no effect on the risk, or is clearly weaker than what it covers is withdrawn.
 6. **A baseline that leads to the risk becomes a working hypothesis.** It was generated without seeing the others, so it still challenges them.
 7. **The analyst decides.** Replacing an analyst’s hypothesis needs approval. A confirmation given to the old wording is shown as such and is not carried over.
 8. **Everything is recorded:** who did what, when, on what basis, and what it replaced.
@@ -58,7 +58,7 @@ Mistabra or the analyst can perform any action. The analyst can review every res
 | Refine or join | Several observations support the same or related hypotheses | A proposed replacement | – |
 | Review | The analyst chooses | Status, corrections, approval | – |
 
-Look-back is not a separate action: a new or changed hypothesis triggers “Assess support” on all earlier observations. Radars remain an internal aid to selection. They are written from the risk, never from the hypotheses.
+Look-back is not a separate action: a new or changed hypothesis triggers “Assess support” on all earlier observations. A new working hypothesis also makes Mistabra look again at observations it set aside. One that comes back is assessed against every hypothesis, baselines included. Radars remain an internal aid to selection. They are written from the risk, never from the hypotheses.
 
 ## 4. Settings
 
@@ -83,7 +83,8 @@ The journal records the values in force, so playback shows an earlier state with
 | Assess support | `assess.py` | what the code does with any answer; the model itself is measured by `python -m testbed.support` |
 | Generate hypotheses | `generate.py` | neither step sees what the other wrote; what repeats an existing hypothesis, a rejected one included, is not added again |
 | Link to risk, check against context | `link.py` | every pair is linked; a warning must quote a fact of the context (not a rule or a past record, which a hypothesis may well break) and never changes a strength |
-| What happens when an observation arrives | `observe.py` | an irrelevant one stops there; a new hypothesis meets every relevant earlier observation |
+| Refine, join, replace | `develop.py` | an original goes only when it is covered, an analyst's only with approval; a proposal that is no better is withdrawn |
+| What happens when an observation arrives | `observe.py` | an irrelevant one stops there; a new hypothesis meets every relevant earlier observation, and brings back those set aside that bear on it, unless a person set them aside |
 
 These are checked on random content in `tests/test_ontology.py`, not on chosen cases.
 
