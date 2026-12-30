@@ -25,20 +25,29 @@ MOST = 2                                   # proposals for one observation
 
 class ProposalOut(Out):
     reasoning: str = Field(min_length=8, description="which observations tie the entries together, and by which route; or what makes one sharper")
-    replaces: list[str] = Field(min_length=1, description="ids of the entries whose place it takes")
+    replaces: list[str] = Field(description="ids of the entries whose place it takes")
     text: str = Field(min_length=8, description="one cause or mechanism, one sentence")
 
 
+class StepOut(Out):
+    cause: str
+    effect: str
+
+
 class ProposalsOut(Out):
+    steps: list[StepOut]                 # looked for first: a chain is easily missed when there are many entries
     proposals: list[ProposalOut]
 
 
-DEVELOP = Prompt("hypotheses.develop", "1",
+DEVELOP = Prompt("hypotheses.develop", "2",
     "You are a careful analyst. You read reports together that others filed apart, and you say plainly what is conjecture. " + MATERIAL
     + " Output only valid JSON.",
     "`hypotheses` are the causes considered so far for the outcome in `risk`. `supported_by` lists the observations that speak for each. Read "
-    "`observations` as a whole. Do they allow a better statement than the entries make apart? `context` is background. Three ways:\n"
-    "- join: two or more entries are steps of ONE chain, or traces of one cause. For example 'a fallen tree dams the brook', 'the mill's cellar "
+    "`observations` as a whole.\n"
+    "steps, first: the pairs of entries where the `cause`, if true, would bring about, worsen or explain the `effect`, by a route that the "
+    "observations fit in time and place. Go through the entries pair by pair, also those about different things or equipment. Give ids.\n"
+    "Then `proposals`: do the observations allow a better statement than the entries make apart? `context` is background. Three ways:\n"
+    "- join: two or more entries are steps of ONE chain (see your `steps`), or traces of one cause. For example 'a fallen tree dams the brook', 'the mill's cellar "
     "fills with water' and 'the fuse box fails': 'a fallen tree dams the brook, which fills the mill's cellar and shorts the fuse box'. There must "
     "be a route by which one leads to the next, and the observations must fit it in time and place. That things happened in the same night is not "
     "enough;\n"
@@ -54,9 +63,9 @@ DEVELOP = Prompt("hypotheses.develop", "1",
     "text: the new wording. It:\n" + ONE_CAUSE +
     "- affects the outcome in `risk`.\n"
     f"At most {MOST}, best first. Usually there is nothing to improve; then return an empty list.\n"
-    "Schema: {\"proposals\":[{\"reasoning\":str,\"replaces\":[str],\"text\":str}]}", ProposalsOut, "reasoning")
+    "Schema: {\"steps\":[{\"cause\":str,\"effect\":str}],\"proposals\":[{\"reasoning\":str,\"replaces\":[str],\"text\":str}]}", ProposalsOut, "reasoning")
 
-register_fake(DEVELOP.id, lambda d: {"proposals": []})
+register_fake(DEVELOP.id, lambda d: {"steps": [], "proposals": []})
 
 
 @dataclass(frozen=True)

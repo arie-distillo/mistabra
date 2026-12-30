@@ -268,12 +268,12 @@ def scripted(everyday_leads=0.0, known=0.8, other=0.0, warn=True, keep=True, cha
     n = iter(range(10**6))
     c = core(triage=judge(keep), everyday=lambda d: {"observed": "event", "hypotheses": [{"worry": "it matters", "text": f"everyday cause {next(n)}", "ordinary_outcome": "nothing"}]},
                 working=lambda d: working("CHAIN the door", "CHAIN the compressor")(d) if "cold store" in d["risk"]["text"] and not any(
-                    h["text"] == "CHAIN all of it" for h in d["hypotheses"]) else {"hypotheses": []},
+                    h["text"] == "CHAIN door, compressor, logger" for h in d["hypotheses"]) else {"hypotheses": []},
                 support=assess(lambda o, h: 0.6 if h.startswith("CHAIN") else 0), link=link(lambda h, r: everyday_leads if h.startswith("everyday") else 0.8 if h.startswith("CHAIN") else other if h in strange else known),
                 context=lambda d: {"conflicts": [{"hypothesis": h["id"], "quote": d["context"][0]["text"][:30], "kind": "fact", "reasoning": "because"}
                                                  for h in d["hypotheses"] if warn and h["text"] in bad]})
-    c.provider.overrides["hypotheses.develop"] = lambda d: {"proposals": [
-        {"reasoning": "one leads to the other", "replaces": [h["id"] for h in d["hypotheses"]], "text": "CHAIN all of it"}] if chain and len(d["hypotheses"]) > 1 else []}
+    c.provider.overrides["hypotheses.develop"] = lambda d: {"steps": [], "proposals": [
+        {"reasoning": "one leads to the other", "replaces": [h["id"] for h in d["hypotheses"]], "text": "CHAIN door, compressor, logger"}] if chain and len(d["hypotheses"]) > 1 else []}
     return c
 
 
@@ -287,4 +287,4 @@ def test_a_perfect_model_passes_every_gate_and_the_report_shows_what_to_read():
 @pytest.mark.parametrize("spoiled, gate", [({"known": 0.1}, "known"), ({"other": -0.4}, "unrelated"), ({"warn": False}, "context"), ({"keep": False}, "selection"), ({"chain": False}, "chain")])
 def test_a_spoiled_model_fails_the_gate_meant_for_it(spoiled, gate):
     g = check.measure(scripted(**spoiled), log=lambda *_: None)["gates"]
-    assert [k for k, v in g.items() if not v] == ([gate, "chain"] if gate == "selection" else [gate])       # nothing kept: nothing to join
+    assert [k for k, v in g.items() if not v] == (["selection", "signals", "chain"] if gate == "selection" else [gate])       # nothing kept: nothing to join

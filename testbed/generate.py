@@ -4,13 +4,13 @@
     python -m testbed.generate --live                # with the model configured in MISTABRA_*
     python -m testbed.generate --live --only cold    # only some scenarios
 
-Refining, joining and looking again are part of the flow: for the cold store, one hypothesis at the end should account for the door, the
-compressor and the logger (gate of step 4). Four scenarios are played, observation by observation, as in a real case. The report lists what was written, for a person to read:
+Refining, joining and looking again are part of the flow: for the cold store, one joined hypothesis at the end should account for, and
+name, the door, the compressor and the logger (gate of step 4). Four scenarios are played, observation by observation, as in a real case. The report lists what was written, for a person to read:
   baselines    does each name ONE specific everyday cause? Not a denial, a restatement or a catch-all. An everyday cause may well affect the
                risk; then it becomes a working hypothesis, and the reasoning for that should make sense. A person judges both
 Counted:
   selection    of the facts that lead to the cause in the "miss" scenarios, at least 9 of 10 are kept (gate), without any hypothesis to go by.
-               How many of the other facts are dropped is shown: each one kept costs calls, but loses nothing
+               The same for the labelled weak and strong signals of the community-safety scenario (gate). How many of the other facts are dropped is shown: each one kept costs calls, but loses nothing
   links        the known causes of the "miss" scenarios lead to their risk; causes from unrelated fields do not (gate: 9 of 10 each)
   context      hypotheses that cannot hold with the context get a warning, others do not (gate: at most one mistake)
 """
@@ -120,8 +120,20 @@ def selection(core: Core, failed: list) -> dict:
         kept, why = select(core.gw, j.state, "O", "r")
         return {"id": s.episode.id, "text": s.episode.text, "risk": sc.mission.active_risks[0].text.strip(), "matters": s.expect["role"] == "cluster_member", "kept": kept, "why": why}
     rows = _each(core, one, items, failed)
+    town = next(sc for sc in discover(include_private=False) if sc.id == "community_safety")
+    risk = next(r for r in town.mission.active_risks if r.id == "attack")
+
+    def signal(s):
+        j = case([d.model_dump() for d in town.mission.documents], [{"id": "r", "text": risk.text.strip()}])
+        j.add("observation_added", by="testbed", observation=Observation(id="O", text=s.episode.text, source=s.episode.source))
+        kept, why = select(core.gw, j.state, "O", "r")
+        return {"id": s.episode.id, "text": s.episode.text, "risk": risk.text.strip(), "band": s.expect["band"], "kept": kept, "why": why}
+    signals = _each(core, signal, [s for s in town.steps if s.expect.get("risk") == "attack" and s.expect.get("band")], failed)
+    strong, ordinary = [r for r in signals if r["band"] != "none"], [r for r in signals if r["band"] == "none"]
     a, b = [r for r in rows if r["matters"]], [r for r in rows if not r["matters"]]
-    return {"rows": rows, "matter": len(a), "kept": sum(r["kept"] for r in a), "other": len(b), "dropped": sum(not r["kept"] for r in b)}
+    return {"rows": rows, "matter": len(a), "kept": sum(r["kept"] for r in a), "other": len(b), "dropped": sum(not r["kept"] for r in b),
+            "signals": signals, "strong": len(strong), "strong_kept": sum(r["kept"] for r in strong), "ordinary": len(ordinary),
+            "ordinary_dropped": sum(not r["kept"] for r in ordinary)}
 
 
 def links(core: Core, failed: list) -> dict:
@@ -175,9 +187,10 @@ def measure(core: Core, only=(), log=print) -> dict:
     joined = {v["new"] for x in cases for v in x["moves"] if v["result"] == "done"}
     share = lambda ok, n: n > 0 and ok >= 0.9 * n
     return {"cases": cases, "selection": s, "links": l, "context": c, "blind": blind, "failed": failed, "seconds": round(time.time() - t0), "calls": core.gw.stats["calls"],
-            "gates": {"selection": share(s["kept"], s["matter"]), "known": share(l["known_ok"], l["known"]), "unrelated": share(l["other_ok"], l["other"]),
+            "gates": {"selection": share(s["kept"], s["matter"]), "signals": share(s["strong_kept"], s["strong"]), "known": share(l["known_ok"], l["known"]), "unrelated": share(l["other_ok"], l["other"]),
                       "context": c["complete"] and c["wrong"] <= 1,
-                      **({"chain": any(h["id"] in joined and chain <= set(h["for"]) for h in cold["hypotheses"])} if cold else {})}}
+                      **({"chain": any(h["id"] in joined and chain <= set(h["for"]) and all(w in h["text"].lower() for w in ("door", "compressor", "logger"))
+                                            for h in cold["hypotheses"])} if cold else {})}}
 
 
 def markdown(m: dict, head: str) -> str:
@@ -185,6 +198,7 @@ def markdown(m: dict, head: str) -> str:
     s, b, l, c, g = m["selection"], m["blind"], m["links"], m["context"], m["gates"]
     out = ["# Generating and linking hypotheses (step 3 of the change plan)", "", head, "", "| Part | Result | Gate | |", "| --- | --- | --- | --- |",
            f"| Facts that lead to the cause are kept as relevant | {s['kept']} of {s['matter']} (other facts dropped: {s['dropped']} of {s['other']}) | 9 of 10 | {ok(g['selection'])} |",
+           f"| Weak and strong signals (community safety) are kept | {s['strong_kept']} of {s['strong']} (ordinary look-alikes dropped: {s['ordinary_dropped']} of {s['ordinary']}) | 9 of 10 | {ok(g['signals'])} |",
            f"| Known causes lead to their risk | {l['known_ok']} of {l['known']} | 9 of 10 | {ok(g['known'])} |",
            f"| Causes from unrelated fields do not | {l['other_ok']} of {l['other']} | 9 of 10 | {ok(g['unrelated'])} |",
            f"| Warnings about the context | {c['wrong']} wrong of {c['n']} | at most 1 | {ok(g['context'])} |",
@@ -222,7 +236,7 @@ def markdown(m: dict, head: str) -> str:
                 out += [f"- {h['id']} leads to the risk {lead(h)}: " + " ".join(cell(v["reasoning"]) for v in h["leads"].values() if v)]
             out += [f"- {h['id']} conflicts with “{cell(w['context'])}”: {cell(w['reasoning'])}" for w in h["warnings"]]
         out.append("")
-    out += ["## Facts that matter but were set aside", "", *([f"- {r['id']}: {cell(r['text'])} (risk: {cell(r['risk'])}) {cell(r['why'])}" for r in s["rows"] if r["matters"] and not r["kept"]] or ["None."]), ""]
+    out += ["## Facts that matter but were set aside", "", *([f"- {r['id']}: {cell(r['text'])} (risk: {cell(r['risk'])}) {cell(r['why'])}" for r in [*(x for x in s["rows"] if x["matters"]), *(x for x in s["signals"] if x["band"] != "none")] if not r["kept"]] or ["None."]), ""]
     out += ["## Links that are wrong", "", *([f"- {r['case']}: {cell(r['text'])} → {cell(r['risk'])} {r['value']}: {cell(r['reasoning'])}" for r in l["rows"] if not r["ok"]] or ["None."]), "",
             "## Warnings that are wrong", "", *([f"- {'missed' if r['conflict'] else 'false'}: {cell(r['text'])} {cell(r['quote'])} {cell(r['reasoning'])}" for r in c["rows"] if r["conflict"] != r["warned"]] or ["None."])]
     return "\n".join(out) + "\n"

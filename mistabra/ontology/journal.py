@@ -113,7 +113,8 @@ def apply(st: State, e: Event) -> State:
         case "hypothesis_added":
             h = Hypothesis.model_validate({**d["hypothesis"], "author": by, "version": 1, "status": "proposed"})
             _need(h.id not in st.hypotheses, f"hypothesis {h.id!r} is already there")
-            return st.with_(hypotheses=_put(st.hypotheses, h.id, h.model_copy(
+            _need(h.id not in st.ids_used, f"{h.id!r} was the id of a hypothesis that is gone; the audit trail needs a new one")
+            return st.with_(ids_used=st.ids_used | {h.id}, hypotheses=_put(st.hypotheses, h.id, h.model_copy(
                 update={"is_lambda": by != MISTABRA and not (h.reason or "").strip()})))
         case "hypothesis_reworded":
             h = _held(st, d["hypothesis"])

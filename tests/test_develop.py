@@ -12,7 +12,7 @@ def proposing(*proposals):
     """Each proposal: (text, the texts of what it replaces)."""
     def fn(d):
         ids = {h["text"]: h["id"] for h in d["hypotheses"]}
-        return {"proposals": [{"reasoning": "o1 leads to o2", "replaces": [ids.get(t, t) for t in old], "text": text} for text, old in proposals]}
+        return {"steps": [], "proposals": [{"reasoning": "o1 leads to o2", "replaces": [ids.get(t, t) for t in old], "text": text} for text, old in proposals]}
     return fn
 
 
@@ -51,6 +51,20 @@ def test_a_joined_hypothesis_takes_the_place_of_what_it_covers():
     assert list(out.values()) == ["replaced"] and [h.text for h in st.hypotheses.values()] == [JOIN[0]]
     assert j.at(len(j.events)) == st and len(j.at(len(j.events) - 1).hypotheses) == 3, "what it replaced can be played back"
     assert any("replaced" in x["what"] for x in j.timeline())
+
+
+def test_an_id_is_never_used_twice():
+    j = two()
+    develop(j, model([JOIN]).gw, "floods")
+    with pytest.raises(NotAllowed, match="audit trail"):
+        add(j, "A", "something else")
+    first = [h for h in j.state.hypotheses]
+    j2 = journal()
+    c = model([("one cause behind both", ["the pump fails", "the roof leaks"])], working=working("the pump fails", "the roof leaks"))
+    for n in (1, 2, 3):
+        observe(j2, c.gw, obs(n))
+    ids = [e.data["hypothesis"]["id"] for e in j2.events if e.kind == "hypothesis_added"]
+    assert first and len(ids) == len(set(ids)) > len(j2.state.hypotheses)
 
 
 def test_a_part_the_joined_one_does_not_cover_stays():
@@ -102,7 +116,7 @@ def test_mistabra_cannot_withdraw_what_a_person_raised():
 def test_proposals_see_no_baseline_and_no_author_and_do_not_share_an_entry():
     j, seen = two(by="maya"), []
     add(j, "Z", "EVERYDAY the floor is mopped", leads={"floods": 0})
-    got = propose(model([JOIN, ("the drain is full of leaves", ["the drain is blocked"]), ("nothing real", ["h77"])], seen=seen).gw, j.state, "floods")
+    got = propose(model([JOIN, ("the drain is full of leaves", ["the drain is blocked"]), ("nothing real", ["h77"]), ("nothing at all", [])], seen=seen).gw, j.state, "floods")
     assert [p.old for p in got] == [("A", "B")] and got[0].why == "O1 leads to O2"
     assert "EVERYDAY" not in str(seen) and "maya" not in str(seen) and "supported_by" in str(seen)
 
@@ -154,7 +168,7 @@ def scripted(join=True, everything=False, find=True):
     def dev(d):
         x = cases[d["risk"]["text"]]
         old = [x["hypotheses"][h][0] for h in (x["expect"] or (["A", "B"] if everything else []))]
-        return proposing(("one chain of causes", old))(d) if old and (join or everything) else {"proposals": []}
+        return proposing(("one chain of causes", old))(d) if old and (join or everything) else {"steps": [], "proposals": []}
     c = core()
     c.provider.overrides["hypotheses.develop"] = dev
     c.provider.overrides["observation.again"] = lambda d: {"matters": [

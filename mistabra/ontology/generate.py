@@ -24,6 +24,7 @@ ONE_CAUSE = (
     "- states ONE cause or mechanism, in one sentence that can be true or false. A chain of steps that lead to each other is one "
     "mechanism; 'X or Y', and a list, are not. No catch-all that would fit any report ('normal operations', 'human error', 'poor "
     "maintenance'), no judgment, no advice;\n"
+    "- says what the cause is, never what it is not ('and not the lift', 'unlike the other shop');\n"
     "- would really produce what was observed, and agrees with every fact, time and figure given;\n"
     "- may conjecture how the facts connect, but names no person, object, place, time, quantity or motive that neither the observations nor "
     "the context give. It never refers to an observation by its id;\n"
@@ -50,7 +51,7 @@ class WorkingsOut(Out):
     hypotheses: list[WorkingOut]
 
 
-BASELINES = Prompt("hypotheses.everyday", "3",
+BASELINES = Prompt("hypotheses.everyday", "4",
     "You know how everyday work, places and equipment behave, and you explain short reports about them. " + MATERIAL + " Output only valid JSON.",
     "You keep a list of everyday explanations. `risk` is an outcome somebody watches for (or, if its kind is objective, hopes for). "
     "`new_observations` are not yet explained by any entry in `hypotheses`, the list so far. `earlier_observations` came before. `context` is "
@@ -77,7 +78,7 @@ BASELINES = Prompt("hypotheses.everyday", "3",
     "If an event has no honest explanation of this kind, return an empty list.\n"
     "Schema: {\"observed\":\"event\"|\"reassuring\"|\"outcome\",\"hypotheses\":[{\"worry\":str,\"text\":str,\"ordinary_outcome\":str}]}", BaselinesOut, "reasoning")
 
-WORKING = Prompt("hypotheses.working", "1",
+WORKING = Prompt("hypotheses.working", "2",
     "You are a careful analyst. You look for causes that others have not thought of yet, and you say plainly what is conjecture. " + MATERIAL
     + " Output only valid JSON.",
     "`risk` is an outcome to prevent (or, if its kind is objective, to achieve). `new_observations` just came in, after "

@@ -117,8 +117,8 @@ def look_again(gw, st: State, hypotheses: tuple[str, ...], *, recorder=None) -> 
 
 
 def new_id(st: State) -> str:
-    n = len(st.hypotheses) + 1
-    while f"M{n}" in st.hypotheses:
+    n = 1
+    while f"M{n}" in st.ids_used:
         n += 1
     return f"M{n}"
 
