@@ -1,0 +1,205 @@
+"""Does Mistabra write useful hypotheses, and link them to the risk rightly? (step 3 of the change plan)
+
+    python -m testbed.generate                       # offline stand-in: shows the flow only
+    python -m testbed.generate --live                # with the model configured in MISTABRA_*
+    python -m testbed.generate --live --only cold    # only some scenarios
+
+Four scenarios are played, observation by observation, as in a real case. The report lists what was written, for a person to read:
+  baselines    does each name ONE specific everyday cause? Not a denial, a restatement or a catch-all. A person judges this
+Counted:
+  no effect    at least 9 of 10 hypotheses from the baseline step have no effect on the risk (gate)
+  links        the known causes of the "miss" scenarios lead to their risk; causes from unrelated fields do not (gate: 9 of 10 each)
+  context      hypotheses that cannot hold with the context get a warning, others do not (gate: at most one mistake)
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import yaml
+
+import mistabra
+from mistabra.core import Core, Settings
+from mistabra.core.llm.base import LLMAuthError, LLMBudgetError, LLMError
+from mistabra.ontology import Journal, Observation
+from mistabra.ontology.link import check_context, link_to_risk
+from mistabra.ontology.observe import observe
+
+from .scenario import discover
+
+HERE = Path(__file__).resolve().parent
+DEFAULT = ("cold_store_chain", "miss_05", "flood_conjunction", "noise_drift")
+VAGUE = re.compile(r"\b(normal operations?|routine (activity|operations?)|usual (activity|business)|human error|some reason|or)\b", re.I)
+
+
+def case(docs, risks) -> Journal:
+    j = Journal()
+    j.add("context_set", by="testbed", context={"version": "1", "documents": docs})
+    for r in risks:
+        j.add("risk_set", by="testbed", risk=r)
+    return j
+
+
+def play(core: Core, sc, log=print) -> dict:
+    """One scenario as a stream of observations, starting without any hypothesis."""
+    j = case([d.model_dump() for d in sc.mission.documents], [{"id": r.id, "text": r.text.strip(), "kind": "objective" if r.polarity == "positive" else "risk"}
+                                                             for r in sc.mission.active_risks])
+    failed, t0 = [], time.time()
+    for k, step in enumerate(sc.steps, 1):
+        e = step.episode
+        try:
+            observe(j, core.gw, Observation(id=e.id, text=e.text, source=e.source, credibility=e.credibility, occurred=e.occurred))
+        except (LLMAuthError, LLMBudgetError):
+            raise
+        except LLMError as x:
+            failed.append(f"{e.id}: {str(x)[:200]}")
+        log(f"    {sc.id}: {k} of {len(sc.steps)} observations, {len(j.state.hypotheses)} hypotheses ({time.time() - t0:.0f} s)")
+    st = j.state
+    why = {e.data["hypothesis"]["id"]: e.why for e in j.events if e.kind == "hypothesis_added"}
+    hyps = []
+    for h in st.hypotheses.values():
+        side = st.side(h.id)
+        hyps.append({"id": h.id, "text": h.text, "blind": why[h.id].startswith("an everyday explanation"), "independent": h.independent, "why": why[h.id],
+                     "leads": {r: ({"value": x.value, "reasoning": x.reasoning} if (x := st.effect(h.id, r)) else None) for r in st.risks},
+                     "kind": {r: st.kind(h.id, r) for r in st.risks}, "strength": round(side.strength, 2), "for": side.accounts_for, "against": side.weakened_by,
+                     "label": {r: st.compare(h.id, r).label for r in st.risks if st.kind(h.id, r) == "working"},
+                     "warnings": [{"context": c.context, "reasoning": c.reasoning} for c in st.conflicts.values() if c.hypothesis == h.id]})
+    return {"id": sc.id, "risks": {r.id: r.text for r in st.risks.values()}, "missing": (sc.final.get("missing") or "").strip(), "failed": failed,
+            "observations": [{"id": o.id, "text": o.text, "relevant": [r for r in st.risks if st.relevance.get((o.id, r))]} for o in st.observations.values()],
+            "hypotheses": hyps, "timeline": j.timeline()}
+
+
+def _each(core: Core, one, items: list, failed: list) -> list:
+    def safe(x):
+        try:
+            return one(x)
+        except (LLMAuthError, LLMBudgetError):
+            raise
+        except LLMError as e:
+            failed.append(str(e)[:200])
+    with ThreadPoolExecutor(core.settings.concurrency) as ex:
+        return [r for r in ex.map(safe, items) if r is not None]
+
+
+def links(core: Core, failed: list) -> dict:
+    """The known cause of each "miss" scenario beside four causes from unrelated fields, against the risk of that scenario."""
+    strange = [p["hypothesis"] for p in yaml.safe_load((HERE / "data" / "support_pairs.yaml").read_text(encoding="utf-8"))["pairs"]]
+    cases = [sc for sc in discover(include_private=False) if sc.final.get("missing")]
+
+    def one(k):
+        sc, r = cases[k], cases[k].mission.active_risks[0]
+        j = case([d.model_dump() for d in sc.mission.documents], [{"id": "r", "text": r.text.strip()}])
+        texts = [sc.final["missing"].strip(), *(strange[(4 * k + d) % len(strange)] for d in range(4))]
+        for n, t in enumerate(texts):
+            j.add("hypothesis_added", by="testbed", hypothesis={"id": f"H{n}", "text": t})
+        got = {x.hypothesis: x for x in link_to_risk(core.gw, j.state, tuple(j.state.hypotheses))}
+        return [{"case": sc.id, "risk": r.text.strip(), "text": t, "known": n == 0, "value": got[f"H{n}"].value if f"H{n}" in got else None,
+                 "reasoning": got[f"H{n}"].reasoning if f"H{n}" in got else "left out"} for n, t in enumerate(texts)]
+    rows = [x for r in _each(core, one, list(range(len(cases))), failed) for x in r]
+    band = core.settings.baseline_band
+    known, other = [r for r in rows if r["known"]], [r for r in rows if not r["known"]]
+    for r in rows:
+        r["ok"] = r["value"] is not None and (r["value"] >= band if r["known"] else abs(r["value"]) < band)
+    return {"rows": rows, "known": len(known), "known_ok": sum(r["ok"] for r in known), "other": len(other), "other_ok": sum(r["ok"] for r in other)}
+
+
+def context(core: Core, failed: list) -> dict:
+    def one(x):
+        j, texts = case([{"id": "d", "title": "", "text": x["document"]}], [{"id": "r", "text": "not shown to this step"}]), [x["conflict"], *x["fine"]]
+        for n, t in enumerate(texts):
+            j.add("hypothesis_added", by="testbed", hypothesis={"id": f"H{n}", "text": t})
+        got = {w.hypothesis: w for w in check_context(core.gw, j.state, tuple(j.state.hypotheses))}
+        return [{"text": t, "conflict": n == 0, "warned": f"H{n}" in got, "quote": got[f"H{n}"].context if f"H{n}" in got else "",
+                 "reasoning": got[f"H{n}"].reasoning if f"H{n}" in got else ""} for n, t in enumerate(texts)]
+    items = yaml.safe_load((HERE / "data" / "context_pairs.yaml").read_text(encoding="utf-8"))
+    rows = [x for r in _each(core, one, items, failed) for x in r]
+    return {"rows": rows, "n": len(rows), "wrong": sum(r["conflict"] != r["warned"] for r in rows), "complete": len(rows) == sum(1 + len(x["fine"]) for x in items)}
+
+
+def measure(core: Core, only=(), log=print) -> dict:
+    t0, failed = time.time(), []
+    scenarios = [s for s in discover(include_private=False) if any(o in s.id for o in (only or DEFAULT))]
+    if not scenarios:
+        raise SystemExit(f"no scenario id contains {' or '.join(only)!r}")
+    l, c = links(core, failed), context(core, failed)
+    log(f"  links and context: done ({time.time() - t0:.0f} s)")
+    cases = [play(core, sc, log) for sc in scenarios]
+    failed += [f for x in cases for f in x["failed"]]
+    pairs = [(h, r) for x in cases for h in x["hypotheses"] if h["blind"] for r in x["risks"]]
+    blind = {"n": len(pairs), "ok": sum(h["kind"][r] == "baseline" for h, r in pairs)}
+    share = lambda ok, n: n > 0 and ok >= 0.9 * n
+    return {"cases": cases, "links": l, "context": c, "blind": blind, "failed": failed, "seconds": round(time.time() - t0), "calls": core.gw.stats["calls"],
+            "gates": {"no_effect": share(blind["ok"], blind["n"]), "known": share(l["known_ok"], l["known"]), "unrelated": share(l["other_ok"], l["other"]),
+                      "context": c["complete"] and c["wrong"] <= 1}}
+
+
+def markdown(m: dict, head: str) -> str:
+    ok, cell = (lambda x: "passed" if x else "**not passed**"), (lambda s: str(s).replace("|", "/").replace("\n", " "))
+    b, l, c, g = m["blind"], m["links"], m["context"], m["gates"]
+    out = ["# Generating and linking hypotheses (step 3 of the change plan)", "", head, "", "| Part | Result | Gate | |", "| --- | --- | --- | --- |",
+           f"| Hypotheses from the baseline step without effect on the risk | {b['ok']} of {b['n']} | 9 of 10 | {ok(g['no_effect'])} |",
+           f"| Known causes lead to their risk | {l['known_ok']} of {l['known']} | 9 of 10 | {ok(g['known'])} |",
+           f"| Causes from unrelated fields do not | {l['other_ok']} of {l['other']} | 9 of 10 | {ok(g['unrelated'])} |",
+           f"| Warnings about the context | {c['wrong']} wrong of {c['n']} | at most 1 | {ok(g['context'])} |",
+           "| Each baseline names one specific everyday cause | read them below | 9 of 10 | **for you to judge** |", ""]
+    if m["failed"]:
+        out += [f"**Not complete:** {len(m['failed'])} questions failed.", *[f"- {cell(f)}" for f in m["failed"][:8]], ""]
+    for x in m["cases"]:
+        hs = x["hypotheses"]
+        out += [f"## {x['id']}", "", *[f"Risk {r}: {cell(t)}" + "  " for r, t in x["risks"].items()], ""]
+        if x["missing"]:
+            out += [f"The cause this scenario is about: {cell(x['missing'])}", ""]
+        out += ["| Observation | | Relevant |", "| --- | --- | --- |", *[f"| {o['id'].split('-')[-1]} | {cell(o['text'])} | {', '.join(o['relevant']) or 'no'} |" for o in x["observations"]], ""]
+        lead = lambda h: "; ".join(f"{h['leads'][r]['value']:+.1f}" if h["leads"][r] else "not linked" for r in x["risks"])
+        obs = lambda ids: ", ".join(i.split("-")[-1] for i in ids) or "none"
+        for title, pick in (("From the baseline step (written without seeing the working hypotheses)", lambda h: h["blind"]),
+                            ("From the working step (written without seeing the baselines)", lambda h: not h["blind"])):
+            rows = [h for h in hs if pick(h)]
+            out += [f"### {title}", "", "| | Hypothesis | Leads to | Strength | Supported by | Weakened by | |", "| --- | --- | --- | --- | --- | --- | --- |"]
+            for h in rows:
+                notes = [*(["became a working hypothesis"] if h["blind"] and "working" in h["kind"].values() else []),
+                         *(["no effect on the risk"] if not h["blind"] and "working" not in h["kind"].values() else []),
+                         *(["also reached independently"] if h["independent"] and not h["blind"] else []), *sorted(set(h["label"].values())),
+                         *(["check the wording"] if h["blind"] and VAGUE.search(h["text"]) else []), *(["conflicts with the context"] if h["warnings"] else [])]
+                out.append(f"| {h['id']} | {cell(h['text'])} | {lead(h)} | {h['strength']:.2f} | {obs(h['for'])} | {obs(h['against'])} | {', '.join(notes)} |")
+            out += ["" if rows else "None.", ""]
+        for h in hs:
+            if h["blind"] and "working" in h["kind"].values() or not h["blind"] and "working" not in h["kind"].values():
+                out += [f"- {h['id']} leads to the risk {lead(h)}: " + " ".join(cell(v["reasoning"]) for v in h["leads"].values() if v)]
+            out += [f"- {h['id']} conflicts with “{cell(w['context'])}”: {cell(w['reasoning'])}" for w in h["warnings"]]
+        out.append("")
+    out += ["## Links that are wrong", "", *([f"- {r['case']}: {cell(r['text'])} → {cell(r['risk'])} {r['value']}: {cell(r['reasoning'])}" for r in l["rows"] if not r["ok"]] or ["None."]), "",
+            "## Warnings that are wrong", "", *([f"- {'missed' if r['conflict'] else 'false'}: {cell(r['text'])} {cell(r['quote'])} {cell(r['reasoning'])}" for r in c["rows"] if r["conflict"] != r["warned"]] or ["None."])]
+    return "\n".join(out) + "\n"
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--live", action="store_true", help="use the model configured in MISTABRA_*")
+    ap.add_argument("--only", action="append", default=[], help=f"scenarios whose id contains this text (repeatable); default {', '.join(DEFAULT)}")
+    ap.add_argument("--max-calls", type=int, default=400, help="stop after this many model calls (default 400)")
+    ap.add_argument("--cache", help="SQLite file with answers to reuse")
+    a = ap.parse_args(argv)
+    reports = HERE / "reports"
+    reports.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    s = Settings.from_env(max_calls=a.max_calls, **({"call_log": reports / f"{stamp}-generate-calls.jsonl"} if a.live else {"force_fake": True}))
+    if a.cache:
+        s = dataclasses.replace(s, cache_path=Path(a.cache))
+    if a.live and not s.uses_real_llm:
+        raise SystemExit("--live needs a configured model (MISTABRA_* variables or .env)")
+    m = measure(Core(s), a.only)
+    text = markdown(m, f"mistabra {mistabra.__version__}, model `{s.model if a.live else 'offline stand-in'}`, {m['calls']} calls, {m['seconds']} s.")
+    (reports / f"{stamp}-generate.md").write_text(text, encoding="utf-8")
+    (reports / f"{stamp}-generate.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(text + f"\nReport: {reports / f'{stamp}-generate.md'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

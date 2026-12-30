@@ -32,7 +32,7 @@ Every relationship also carries its reasoning, its author and a status: proposed
 
 ## 2. Rules
 
-1. **Joint signals.** One `supports` relationship can come from a group of observations. For that hypothesis, it replaces the separate signals of the group’s members, so nothing counts twice.
+1. **Signals from a group.** One `supports` relationship can come from a group of observations. For that hypothesis, it replaces the separate signals of the group’s members, so nothing counts twice.
 2. **Values are independent.** A signal rates one hypothesis only. A good fit scores high even when a baseline fits as well.
 3. **Combining is not adding or averaging.** One clear −1 nearly eliminates a hypothesis; one +1 does not prove it. Signals nobody has reviewed count less. Signals weaker than 0.2 are shown but do not add up (setting `signal_floor`).
 4. **Compare across all observations.** A baseline never lowers the strength of a hypothesis. The two are shown side by side, compared by how many observations each one accounts for, and how strongly.
@@ -49,7 +49,7 @@ Mistabra or the analyst can perform any action. The analyst can review every res
 |---|---|---|---|
 | Derive risks | Context is new or changed | Risk | – |
 | Select relevant observations | An observation arrives | Relevant or not | – |
-| Generate baseline hypotheses | An observation is relevant | Hypothesis | Working hypotheses, signals, `leads to` |
+| Generate baseline hypotheses | An observation is relevant and no baseline accounts for it | Hypothesis | Working hypotheses, signals, `leads to` |
 | Generate working hypotheses | An observation is relevant, or the analyst has an intuition | Hypothesis | Baselines |
 | Link to risk | A hypothesis is new or changed | `leads to` | Signals; which type it is |
 | Check against context | A hypothesis or the context is new or changed | `conflicts with` | Which type it is |
@@ -66,7 +66,7 @@ Look-back is not a separate action: a new or changed hypothesis triggers “Asse
 |---|---|---|---|
 | `signal_floor` | `MISTABRA_SIGNAL_FLOOR` | 0.2 | a signal weaker than this does not add up |
 | `baseline_band` | `MISTABRA_BASELINE_BAND` | 0.2 | a hypothesis whose effect on the risk is weaker than this is a baseline |
-| `max_earlier` | – | 60 | earlier observations shown beside a new one, where joint signals are looked for |
+| `max_earlier` | – | 60 | earlier observations shown beside a new one, where groups are looked for |
 | `stands_out_margin` | `MISTABRA_STANDS_OUT_MARGIN` | 0.2 | how much stronger than its best baseline a hypothesis must be to stand out |
 
 The journal records the values in force, so playback shows an earlier state with the numbers of its time.
@@ -81,6 +81,9 @@ The journal records the values in force, so playback shows an earlier state with
 | Audit trail and playback | `journal.py` | any earlier state is rebuilt exactly; the rules in section 2 hold for every event |
 | What each action may see | `visibility.py` | what an action must not see is not in its input, and cannot change it |
 | Assess support | `assess.py` | what the code does with any answer; the model itself is measured by `python -m testbed.support` |
+| Generate hypotheses | `generate.py` | neither step sees what the other wrote; what repeats an existing hypothesis, a rejected one included, is not added again |
+| Link to risk, check against context | `link.py` | every pair is linked; a warning must quote the context and never changes a strength |
+| What happens when an observation arrives | `observe.py` | an irrelevant one stops there; a new hypothesis meets every relevant earlier observation |
 
 These are checked on random content in `tests/test_ontology.py`, not on chosen cases.
 
@@ -92,7 +95,7 @@ This is Claude’s own reading of the scenario files. No model was run, and valu
 
 | Scenario | How it is expressed | Result |
 |---|---|---|
-| Urban flood | The rain forecast and the deferred drain maintenance each weakly support “the drains can’t carry the coming rain”, both as conditions. Together they form a stronger joint signal. | Works. Needs rule 1. |
+| Urban flood | The rain forecast and the deferred drain maintenance each weakly support “the drains can’t carry the coming rain”, both as conditions. Together they form one stronger signal. | Works. Needs rule 1. |
 | Cold store | “Door left open” and “compressor B is failing” are joined. The door hypothesis is replaced. The compressor one stays, because the postponed service supports only it. | Works. Needs rule 5. |
 | Chicago shipment | Vehicle type, range and distance are each 0 for “routed through Chicago”. As a group they are −1. | Works. Needs rule 1. |
 | Burnt bread | Oven telemetry strongly weakens “thermostat malfunction”. The camera footage supports “baker error”. The bread already burnt is an observation; the risk is the outcome itself, “bread comes out burnt”. | Works, but all four causes lead to the risk, so there is no baseline. The independently generated ones compete as working hypotheses (rule 6). |

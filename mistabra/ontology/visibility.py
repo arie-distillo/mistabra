@@ -7,6 +7,7 @@ or its place in a list can give away what a hypothesis is.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 
 from .combine import counts, effective
@@ -51,6 +52,10 @@ class View:
     given: dict
     names: dict[str, str]
 
+    def told(self, text: str) -> str:
+        """The text with the real ids. What is kept for people names things as the journal does."""
+        return re.sub(r"\b[ohr]\d+\b", lambda m: self.names.get(m[0], m[0]), text.strip())
+
 
 def _anyhow(texts: dict[str, str], reverse: bool = False) -> list[str]:
     """An order that says nothing: it depends on the wording alone, not on who, when, or which type."""
@@ -86,7 +91,7 @@ def view(st: State, action: str, *, risk: str | None = None, new: tuple[str, ...
             names[f"o{n}"] = o
             x = st.observations[o]
             given["observations"].append({"id": f"o{n}", "text": x.text, "source": x.source, "occurred": x.occurred, **({"new": True} if o in new else {})})
-        if action == "assess_support":
+        if action != "select":
             # apart, not marked in one list: a small model does not notice a mark, and assesses everything it sees
             seen = given.pop("observations")
             given["earlier_observations"] = [x for x in seen if "new" not in x]

@@ -2,7 +2,7 @@
 
 One question covers both cases: a new observation against every hypothesis, and a new or reworded hypothesis against every earlier
 observation. The answer gives each pair a value from -1 to +1 with its reasoning, and names the groups of observations that show more, or
-less, together than apart (joint signals).
+less, together than apart.
 
 The step does not know what the risk is, which hypotheses are baselines, who raised them, or what was assessed before: its input is built
 by `visibility.view`, which leaves all that out.
@@ -12,7 +12,6 @@ by `visibility.view`, which leaves all that out.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from pydantic import Field
@@ -126,18 +125,16 @@ def assess_support(gw, st: State, new: tuple[str, ...], hypotheses: tuple[str, .
         v = view(st, "assess_support", new=tuple(new), hypotheses=todo, reverse=reverse, earlier=gw.settings.max_earlier)
         out = gw.call(SUPPORT.id, v.given, prompt=SUPPORT, recorder=recorder)
         real = lambda x: v.names.get(x.strip())
-        # the reasoning is kept for people, and the neutral ids mean nothing outside this question
-        told = lambda x: re.sub(r"\b[oh]\d+\b", lambda m: v.names.get(m[0], m[0]), x.strip())
         for p in out.alone:
             o, h = real(p.observation), real(p.hypothesis)
             if o in new and h in todo and (o, h) not in alone:
-                alone[o, h] = Signal((o,), h, round(p.value, 3), told(p.reasoning), st.hypotheses[h].version)
+                alone[o, h] = Signal((o,), h, round(p.value, 3), v.told(p.reasoning), st.hypotheses[h].version)
         for g in out.together:
             h, obs = real(g.hypothesis), tuple(sorted({real(o) for o in g.observations if real(o) in st.observations}))
             named = {o.strip() for o in g.observations}
             # an id that does not exist means the group is not what the model says it is: leave it out rather than guess
             if h in todo and len(obs) == len(named) >= 2 and set(obs) & set(new) and (obs, h) not in groups:
-                groups[obs, h] = Signal(obs, h, round(g.value, 3), told(g.reasoning), st.hypotheses[h].version)
+                groups[obs, h] = Signal(obs, h, round(g.value, 3), v.told(g.reasoning), st.hypotheses[h].version)
         todo = tuple(h for h in want if any((o, h) not in alone for o in new))
     return Assessed(signals=(*alone.values(), *groups.values()), missing=tuple(p for p in pairs(want) if p not in alone),
                     source=f"{SUPPORT.id} v{SUPPORT.version}, {gw.model_for(SUPPORT.tier)}")

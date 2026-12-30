@@ -29,11 +29,16 @@ python -m testbed.local_model env >> .env           # points Mistabra at it
 python -m testbed.local_model check                 # real questions, and the time per call
 ```
 
-`python -m testbed.support --live` checks the assessment of the new ontology (signals from -1 to +1, joint signals) against gates set in
+`python -m testbed.support --live` checks the assessment of the new ontology (signals from -1 to +1, also from several observations together) against gates set in
 advance: about 115 calls. Its material, `testbed/data/support_pairs.yaml`, must never enter a prompt.
 On 2026-12-30 (prompt `support.assess` 2) Qwen 3.5 27B passed all four gates through OpenRouter: opposites 24 of 24, unrelated 96 of 96,
 decided only together 5 of 6 without a false one, order 0.032 against 0.004 for asking twice. One run. Qwen 3.5 9B, 4-bit, on a T4 passed
 the first two with prompt 1 and missed the others.
+
+`python -m testbed.generate --live` checks the next step: it plays four scenarios from the first observation on, and lists the baselines and
+working hypotheses for a person to read. Counted against gates set in advance: hypotheses from the baseline step have no effect on the risk,
+known causes lead to their risk and unrelated ones do not, and conflicts with the context are noticed. At most about 250 calls, usually
+fewer. `testbed/data/context_pairs.yaml` must never enter a prompt either.
 
 | Id | What it measures | Cases |
 | --- | --- | --- |

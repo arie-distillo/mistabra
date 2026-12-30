@@ -110,9 +110,9 @@ def groups(run: Runner, items: list[dict]) -> list[dict]:
         st = state_of([(f"P{i}", t) for i, t in enumerate(g["parts"])], [("H", g["hypothesis"])])
         got = assess_support(run.core.gw, st, (f"P{len(g['parts']) - 1}",)).signals
         run.leaning += leaning(got, st)
-        joint = [s for s in got if len(s.observations) > 1]
-        return {"field": g["field"], "sign": g["sign"], "joint": [s.value for s in joint], "alone": [s.value for s in got if len(s.observations) == 1],
-                "ok": any(s.value * g["sign"] >= DECISIVE for s in joint), "why": [s.reasoning for s in joint]}
+        group = [s for s in got if len(s.observations) > 1]
+        return {"field": g["field"], "sign": g["sign"], "grouped": [s.value for s in group], "alone": [s.value for s in got if len(s.observations) == 1],
+                "ok": any(s.value * g["sign"] >= DECISIVE for s in group), "why": [s.reasoning for s in group]}
     return [r for r in run.map(one, items) if r]
 
 
@@ -134,7 +134,7 @@ def conjunctions(run: Runner) -> dict:
         run.leaning += leaning(got, st)
         against = [s for s in got if s.value <= -DECISIVE]
         return {"case": sc.id, "refuted": sc.final["refuted"], "all_at_once": len(new) > 1, "last": new[0] if len(new) == 1 else "all", "found": bool(against),
-                "joint": any(len(s.observations) > 1 for s in against), "signals": [{"observations": s.observations, "value": s.value, "reasoning": s.reasoning} for s in against]}
+                "grouped": any(len(s.observations) > 1 for s in against), "signals": [{"observations": s.observations, "value": s.value, "reasoning": s.reasoning} for s in against]}
     rows = [r for r in run.map(one, asks) if r]
     out = {"rows": rows}
     for name, at_once in (("arriving", False), ("at_once", True)):
@@ -145,7 +145,7 @@ def conjunctions(run: Runner) -> dict:
         most = {c: sum(r["found"] for r in rs) * 2 > len(rs) for c, rs in by.items()}
         real = {c for c, rs in by.items() if rs[0]["refuted"]}
         out[name] = {"found": sum(most[c] for c in real), "cases": len(real), "false": sum(r["found"] for c, rs in by.items() if c not in real for r in rs), "controls": len(by) - len(real),
-                     "tries_found": sum(r["found"] for c in real for r in by[c]), "tries": sum(len(by[c]) for c in real), "as_group": sum(r["joint"] for c in real for r in by[c])}
+                     "tries_found": sum(r["found"] for c in real for r in by[c]), "tries": sum(len(by[c]) for c in real), "as_group": sum(r["grouped"] for c in real for r in by[c])}
     return out
 
 
@@ -208,11 +208,11 @@ def markdown(m: dict, head: str) -> str:
     far = [s for s in o["strangers"] if abs(s["value"]) >= 0.2]
     out += ["", "## Other fields that did not get about 0", "", *([f"- {s['value']:+.2f} ({s['field']}): {cell(s['reasoning'])}" for s in far] or ["None."])]
     out += ["", "## Facts that count only together", "", "| Case | Last fact | Found | As a group |", "| --- | --- | --- | --- |"]
-    out += [f"| {x['case']} | {x['last']} | {'yes' if x['found'] else 'no'} | {'yes' if x['joint'] else ''} |" for x in m["together"]["rows"]]
+    out += [f"| {x['case']} | {x['last']} | {'yes' if x['found'] else 'no'} | {'yes' if x['grouped'] else ''} |" for x in m["together"]["rows"]]
     for x in m["together"]["rows"]:
         for s in x["signals"][:2]:
             out.append(f"- {x['case']}, last {x['last']}: {s['value']:+.2f} from {', '.join(s['observations'])}: {cell(s['reasoning'])}")
-    out += ["", "## Small groups", "", *[f"- {x['field']} ({'+' if x['sign'] > 0 else '-'}): together {x['joint'] or 'not found'}, last part alone {x['alone']}" for x in m["groups"]]]
+    out += ["", "## Small groups", "", *[f"- {x['field']} ({'+' if x['sign'] > 0 else '-'}): together {x['grouped'] or 'not found'}, last part alone {x['alone']}" for x in m["groups"]]]
     return "\n".join(out) + "\n"
 
 

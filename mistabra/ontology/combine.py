@@ -2,7 +2,7 @@
 
 - Supporting signals build on each other; each weakening one then takes away a share. Never a sum, never an average: one signal
   that rules a hypothesis out is not outvoted by several mild ones that fit it.
-- A joint signal stands for its members: an observation counts once.
+- A signal from a group of observations stands for its members: an observation counts once.
 - A signal below `signal_floor` is shown but does not add up.
 - Nobody reviewed it: it counts at `proposed_weight`. The analyst rejected it: not at all. The credibility of its source scales it.
 - The result does not depend on the order in which signals arrived.
@@ -29,17 +29,17 @@ class Thresholds(Frozen):
 
 
 def effective(signals: Iterable[Support]) -> list[Support]:
-    """The signals of ONE hypothesis that speak for it: rejected ones left out, and joint ones in place of their members. If two
-    joint signals share an observation, the stronger wins, then the larger, then the first by name, so that no observation counts
-    twice, a decisive group is not pushed out by a vaguer one, and the answer is the same in any order."""
+    """The signals of ONE hypothesis that speak for it: rejected ones left out, and those from a group in place of
+    their members. If two groups share an observation, the stronger wins, then the larger, then the first by name, so that no
+    observation counts twice, a decisive group is not pushed out by a vaguer one, and the answer is the same in any order."""
     live = {s.key: s for s in signals if s.status != "rejected"}.values()
     taken: set[str] = set()
     out = []
-    for s in sorted((s for s in live if s.joint), key=lambda s: (-abs(s.value), -len(s.observations), s.observations)):
+    for s in sorted((s for s in live if s.from_group), key=lambda s: (-abs(s.value), -len(s.observations), s.observations)):
         if not taken & set(s.observations):
             taken |= set(s.observations)
             out.append(s)
-    out += [s for s in live if not s.joint and s.observations[0] not in taken]
+    out += [s for s in live if not s.from_group and s.observations[0] not in taken]
     return sorted(out, key=lambda s: s.observations)
 
 

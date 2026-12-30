@@ -99,7 +99,7 @@ class Settings:
     unconfirmed_cap: float = 0.8            # standing ceiling while nothing attached is confirmed by the analyst
     proposed_weight: float = 0.5            # weight of a `proposed` trajectory in standing; confirmed = 1, rejected = 0
     # the ontology layer (mistabra.ontology); the present engine does not use these four
-    max_earlier: int = 60                   # earlier observations shown beside a new one, the most recent: joint signals are looked for among them
+    max_earlier: int = 60                   # earlier observations shown beside a new one, the most recent: groups are looked for among them
     signal_floor: float = 0.2               # a signal weaker than this, for or against, is shown but does not add up
     baseline_band: float = 0.2              # a hypothesis whose effect on the risk is weaker than this counts as a baseline
     stands_out_margin: float = 0.2          # how much stronger than its best baseline a hypothesis must be to stand out

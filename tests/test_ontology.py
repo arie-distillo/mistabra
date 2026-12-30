@@ -37,7 +37,7 @@ def random_journal(seed: int, path=None, steps: int = 60) -> Journal:
         st, by = j.state, rnd.choice(["mistabra", "maya"])
         obs, hyps = list(st.observations), list(st.hypotheses)
         val = rnd.choice([0, round(rnd.uniform(-1, 1), 2)])
-        kind = rnd.choice(["obs", "hyp", "sup", "sup", "sup", "joint", "lead", "lead", "conflict", "review", "reword", "indep", "propose", "done",
+        kind = rnd.choice(["obs", "hyp", "sup", "sup", "sup", "group", "lead", "lead", "conflict", "review", "reword", "indep", "propose", "done",
                            "decline", "thresholds"])
         try:
             if kind == "obs":
@@ -50,7 +50,7 @@ def random_journal(seed: int, path=None, steps: int = 60) -> Journal:
                 j.add("thresholds_set", by="maya", thresholds={"signal_floor": round(rnd.random() / 2, 2), "baseline_band": round(rnd.random() / 2, 2)})
             elif not hyps:
                 continue
-            elif kind in ("sup", "joint") and obs:
+            elif kind in ("sup", "group") and obs:
                 j.add("support_set", by=by, support={"observations": rnd.sample(obs, 1 if kind == "sup" else min(len(obs), rnd.randint(2, 3))),
                                                      "hypothesis": rnd.choice(hyps), "value": val, "reasoning": word(rnd)})
             elif kind == "lead":
@@ -111,13 +111,13 @@ def test_order_never_matters_and_every_signal_moves_strength_the_right_way(seed)
     assert len(used) == len(set(used)), "an observation counts once"
 
 
-def test_a_joint_signal_stands_for_its_members_until_it_is_rejected():
+def test_a_signal_from_a_group_stands_for_its_members_until_it_is_rejected():
     alone = [sup(0, "o1"), sup(0, "o2"), sup(0, "o3")]                       # the Chicago shipment: nothing alone, impossible together
     others = [sup(.6, "o4", status="confirmed")]
-    joint = sup(-1, "o1", "o2", "o3", status="confirmed")
+    group = sup(-1, "o1", "o2", "o3", status="confirmed")
     assert strength(alone + others, ONE, T) == 0.6
-    assert strength(alone + others + [joint], ONE, T) == 0
-    assert strength(alone + others + [joint.model_copy(update={"status": "rejected"})], ONE, T) == 0.6
+    assert strength(alone + others + [group], ONE, T) == 0
+    assert strength(alone + others + [group.model_copy(update={"status": "rejected"})], ONE, T) == 0.6
     members = [sup(.3, "o1"), sup(.3, "o2")]
     assert strength(members + [sup(.7, "o1", "o2")], ONE, T) == strength([sup(.7, "o1", "o2")], ONE, T)
 

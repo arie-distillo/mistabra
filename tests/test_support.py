@@ -76,8 +76,8 @@ def test_a_group_replaces_its_members_and_an_invented_or_stale_one_is_left_out()
     j = journal()
     core, _ = answering(fn)
     record(j, assess_support(core.gw, j.state, ("O3",)))
-    joint = [s for s in j.state.signals("H1") if s.joint]
-    assert [(s.observations, s.value) for s in joint] == [(("O1", "O3"), -1)]      # without a new one, an unknown id, one alone: no group
+    groups = [s for s in j.state.signals("H1") if s.from_group]
+    assert [(s.observations, s.value) for s in groups] == [(("O1", "O3"), -1)]      # without a new one, an unknown id, one alone: no group
 
 
 def test_reviewed_reworded_and_replaced_are_left_alone():

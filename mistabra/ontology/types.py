@@ -72,7 +72,7 @@ class Support(Frozen):
         return tuple(sorted(set(v)))
 
     @property
-    def joint(self) -> bool:
+    def from_group(self) -> bool:
         return len(self.observations) > 1
 
     @property

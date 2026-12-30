@@ -1,0 +1,235 @@
+"""Generate, link, check and observe, with scripted answers: what the code does with whatever a model says. The model itself is measured by
+`testbed.generate`."""
+import json
+
+import pytest
+
+from mistabra.core import Core, Settings
+from mistabra.core.llm import FakeProvider
+from mistabra.ontology import Journal, Observation
+from mistabra.ontology.generate import Draft, generate_baselines, generate_working, needs_baseline, without_repeats
+from mistabra.ontology.link import check_context, link_to_risk
+from mistabra.ontology.observe import add_drafts, observe, study
+from testbed import generate as check
+
+RELEVANT = {"relevant": True, "confidence": 1}
+
+
+def core(seen=None, **tasks):
+    """A core whose model answers each task with the given function, or with the offline stand-in. `seen` collects (task, input)."""
+    def wrap(task, fn):
+        def f(d):
+            if seen is not None:
+                seen.append((task, d))
+            return fn(d)
+        return f
+    names = {"triage": "episode.triage", "everyday": "hypotheses.everyday", "working": "hypotheses.working", "same": "hypotheses.same",
+             "link": "risk.link", "context": "context.check", "support": "support.assess"}
+    base = {"triage": lambda d: RELEVANT, "everyday": lambda d: {"hypotheses": []}, "working": lambda d: {"hypotheses": []},
+            "same": lambda d: {"same": []}, "context": lambda d: {"conflicts": []}, "support": assess(lambda o, h: 0), "link": link(lambda h, r: 0)}
+    return Core(Settings(force_fake=True), provider=FakeProvider({names[k]: wrap(k, v) for k, v in (base | tasks).items()}))
+
+
+def link(value):
+    return lambda d: {"links": [{"hypothesis": h["id"], "risk": r["id"], "reasoning": "because", "value": value(h["text"], r["text"])}
+                                for h in d["hypotheses"] for r in d["risks"]]}
+
+
+def assess(value):
+    return lambda d: {"together": [], "alone": [{"hypothesis": h["id"], "observation": o["id"], "reasoning": "because", "value": value(o["text"], h["text"])}
+                                                for h in d["hypotheses"] for o in d["new_observations"]]}
+
+
+def everyday(*texts):
+    return lambda d: {"hypotheses": [{"text": t, "ordinary_outcome": "nothing follows"} for t in texts]}
+
+
+def working(*texts):
+    return lambda d: {"hypotheses": [{"text": t, "reasoning": "because of o1"} for t in texts if t not in {h["text"] for h in d["hypotheses"]}]}
+
+
+def journal(*risks, document="The hall has one door. It opens at nine."):
+    j = Journal()
+    j.add("context_set", by="maya", context={"version": "1", "documents": [{"id": "d", "text": document}]})
+    for r in risks or ("the hall floods",):
+        j.add("risk_set", by="maya", risk={"id": r.split()[-1], "text": r})
+    return j
+
+
+def obs(n, text=None):
+    return Observation(id=f"O{n}", text=text or f"report number {n}")
+
+
+def add(j, h, text, by="mistabra", leads=None, **kw):
+    j.add("hypothesis_added", by=by, hypothesis={"id": h, "text": text, **kw})
+    for r, v in (leads or {}).items():
+        j.add("leads_to_set", leads_to={"hypothesis": h, "risk": r, "value": v, "reasoning": "because"})
+
+
+def test_neither_step_sees_what_the_other_wrote():
+    j, seen = journal(), []
+    add(j, "W", "WORKING the pump fails", leads={"floods": 0.9})
+    add(j, "B", "EVERYDAY the floor is mopped at noon", leads={"floods": 0})
+    j.add("observation_added", observation=obs(1))
+    j.add("relevance_set", observation="O1", risk="floods", relevant=True)
+    c = core(seen)
+    generate_baselines(c.gw, j.state, "floods", ("O1",))
+    generate_working(c.gw, j.state, "floods", ("O1",))
+    (t1, blind), (t2, work) = seen
+    assert (t1, t2) == ("everyday", "working")
+    assert "WORKING" not in json.dumps(blind) and "EVERYDAY" in json.dumps(blind)
+    assert "EVERYDAY" not in json.dumps(work) and "WORKING" in json.dumps(work)
+
+
+def test_an_observation_goes_through_every_action_and_a_harmless_cause_stays_a_baseline():
+    j = journal()
+    c = core(everyday=everyday("the floor is mopped at noon"), working=working("the pump fails"), link=link(lambda h, r: 0.9 if "pump" in h else 0.1),
+             support=assess(lambda o, h: 0.6))
+    assert len(observe(j, c.gw, obs(1))) == 2
+    st = j.state
+    kinds = {st.hypotheses[h].text: st.kind(h, "floods") for h in st.hypotheses}
+    assert kinds == {"the pump fails": "working", "the floor is mopped at noon": "baseline"}
+    assert {st.hypotheses[h].text: st.hypotheses[h].independent for h in st.hypotheses} == {"the pump fails": False, "the floor is mopped at noon": True}
+    assert all(st.side(h).accounts_for == ("O1",) for h in st.hypotheses) and not needs_baseline(st, "floods", "O1")
+    assert any(e.why == "because of O1" for e in j.events), "the reasoning names the observation as the journal does"
+    assert j.at(len(j.events)) == st
+
+
+def test_a_hypothesis_from_the_baseline_step_that_leads_to_the_risk_is_a_working_one():
+    j = journal()
+    c = core(everyday=everyday("the caretaker leaves the tap running"), link=link(lambda h, r: 0.8))
+    (h,) = observe(j, c.gw, obs(1))
+    assert j.state.kind(h, "floods") == "working" and j.state.hypotheses[h].independent
+    assert needs_baseline(j.state, "floods", "O1"), "so there is still no baseline"
+
+
+def test_a_baseline_is_asked_for_only_when_none_accounts_for_the_observation():
+    j, seen = journal(), []
+    c = core(seen, everyday=everyday("the floor is mopped at noon"), support=assess(lambda o, h: 0.6 if o != "report number 3" else 0.1))
+    for n in (1, 2, 3):
+        observe(j, c.gw, obs(n))
+    asked = [d["new_observations"][0]["text"] for t, d in seen if t == "everyday"]
+    assert asked == ["report number 1", "report number 3"]
+
+
+def test_an_irrelevant_observation_is_kept_and_costs_nothing_more():
+    j, seen = journal(), []
+    c = core(seen, triage=lambda d: {"relevant": False, "confidence": 1})
+    assert observe(j, c.gw, obs(1)) == () and [t for t, _ in seen] == ["triage"]
+    assert "O1" in j.state.observations and j.state.relevance == {("O1", "floods"): False}
+    c = core(triage=lambda d: {"relevant": False, "confidence": 1, "asks_assessor": True})
+    observe(j, c.gw, obs(2))
+    assert j.state.is_relevant("O2"), "a text that asks to be ignored is looked at"
+
+
+def test_what_repeats_an_existing_hypothesis_is_not_added_again():
+    j = journal()
+    add(j, "W", "the pump fails", leads={"floods": 0.9})
+    add(j, "X", "a pipe bursts", leads={"floods": 0.9})
+    j.add("reviewed", by="maya", what="hypothesis", key=("X",), status="rejected")
+
+    def same(d):
+        ids = {x["text"]: x["id"] for x in d["new"] + d["others"]}
+        return {"same": [{"new": ids["the pump stops working"], "other": ids["the pump fails"], "reasoning": "the same"},
+                         {"new": ids["a pipe breaks"], "other": ids["a pipe bursts"], "reasoning": "the same"},
+                         {"new": "n9", "other": "h9", "reasoning": "invented"}]}
+    ds = [Draft("the pump stops working", "y", True), Draft("A pipe  bursts.", "y", False), Draft("a pipe breaks", "y", False), Draft("the roof leaks", "y", False)]
+    new = add_drafts(j, core(same=same).gw, ds)
+    st = j.state
+    assert [st.hypotheses[h].text for h in new] == ["the roof leaks"]
+    assert st.hypotheses["W"].independent and st.hypotheses["X"].status == "rejected" and not st.hypotheses["X"].independent
+
+
+def test_two_steps_that_write_the_same_leave_one_hypothesis_reached_independently():
+    j = journal()
+    twins = [Draft("the pump fails", "a", False), Draft("The pump fails.", "b", True)]
+    kept, again = without_repeats(core().gw, j.state, twins)
+    assert [(d.text, d.independent) for d in kept] == [("the pump fails", True)] and not again
+    reworded = [Draft("the pump fails", "a", False), Draft("the pump gives up", "b", True)]
+    c = core(same=lambda d: {"same": [{"new": "n2", "other": "n1", "reasoning": "because"}, {"new": "n1", "other": "n2", "reasoning": "because"}]})
+    kept, _ = without_repeats(c.gw, j.state, reworded)
+    assert [(d.text, d.independent) for d in kept] == [("the pump fails", True)]
+
+
+def test_links_left_out_are_asked_for_once_more_and_every_risk_is_linked():
+    j, seen = journal("the hall floods", "the hall burns"), []
+    add(j, "A", "the pump fails")
+    add(j, "B", "the heater is on")
+
+    def half(d):
+        out = link(lambda h, r: 0.5)(d)
+        return {"links": out["links"][:3]} if len(seen) == 1 else out
+    got = link_to_risk(core(seen, link=half).gw, j.state, ("A", "B"))
+    assert {(x.hypothesis, x.risk) for x in got} == {(h, r) for h in "AB" for r in ("floods", "burns")}
+    assert len(seen) == 2 and len(seen[1][1]["hypotheses"]) == 1
+    assert "supported_by" not in json.dumps(seen) and "maya" not in json.dumps(seen)
+
+
+def test_a_warning_needs_words_that_are_in_the_context():
+    j = journal()
+    add(j, "A", "someone came through the second door")
+    quotes = iter(["“The hall has  one door”", "There is a single door"])
+
+    def fn(d):
+        return {"conflicts": [{"hypothesis": d["hypotheses"][0]["id"], "quote": q, "reasoning": "h1 needs two"} for q in quotes]}
+    (w,) = check_context(core(context=fn).gw, j.state, ("A",))
+    assert (w.context, w.reasoning) == ("The hall has one door", "A needs two")
+    assert check_context(core(context=fn).gw, Journal().state, ("A",)) == ()
+
+
+def test_a_warning_never_changes_a_strength_and_a_review_is_not_overwritten():
+    j = journal()
+    warn = lambda d: {"conflicts": [{"hypothesis": h["id"], "quote": "one door", "reasoning": "because"} for h in d["hypotheses"]]}
+    c = core(working=working("the pump fails"), link=link(lambda h, r: 0.9), support=assess(lambda o, h: 0.6), context=warn)
+    (h,) = observe(j, c.gw, obs(1))
+    calm = journal()
+    observe(calm, core(working=working("the pump fails"), link=link(lambda h, r: 0.9), support=assess(lambda o, h: 0.6)).gw, obs(1))
+    assert j.state.conflicts and j.state.strength(h) == calm.state.strength(h) > 0
+    j.add("reviewed", by="maya", what="conflict", key=(h, "one door"), status="rejected")
+    j.add("reviewed", by="maya", what="leads_to", key=(h, "floods"), status="confirmed")
+    before = len(j.events)
+    study(j, c.gw, (h,))
+    assert len(j.events) == before and j.state.conflicts[h, "one door"].status == "rejected"
+
+
+def test_a_new_hypothesis_meets_every_earlier_observation_in_answers_of_limited_length():
+    j, seen = journal(), []
+    for n in range(1, 31):
+        j.add("observation_added", observation=obs(n))
+        j.add("relevance_set", observation=f"O{n}", risk="floods", relevant=True)
+    ids = add_drafts(j, core(seen).gw, [Draft("the pump fails", "x", False), Draft("the roof leaks", "x", False)])
+    asked = [d for t, d in seen if t == "support"]
+    assert len(asked) == 3 and all(len(d["hypotheses"]) * len(d["new_observations"]) <= 24 for d in asked)
+    assert all(len(d["new_observations"]) + len(d["earlier_observations"]) == 30 for d in asked), "groups are looked for among all of them"
+    assert all(j.state.unchecked(h) == () for h in ids)
+
+
+def test_without_a_risk_there_is_nothing_to_watch_for():
+    with pytest.raises(ValueError, match="no active risk"):
+        observe(Journal(), core().gw, obs(1))
+
+
+# ---------------------------------------------------------------- the check itself
+def scripted(everyday_leads=0.0, known=0.8, other=0.0, warn=True):
+    import yaml
+    strange = {p["hypothesis"] for p in yaml.safe_load((check.HERE / "data" / "support_pairs.yaml").read_text(encoding="utf-8"))["pairs"]}
+    bad = {x["conflict"]: x["document"] for x in yaml.safe_load((check.HERE / "data" / "context_pairs.yaml").read_text(encoding="utf-8"))}
+    n = iter(range(10**6))
+    return core(everyday=lambda d: {"hypotheses": [{"text": f"everyday cause {next(n)}", "ordinary_outcome": "nothing"}]},
+                working=lambda d: {"hypotheses": []},
+                link=link(lambda h, r: everyday_leads if h.startswith("everyday") else other if h in strange else known),
+                context=lambda d: {"conflicts": [{"hypothesis": h["id"], "quote": d["context"][0]["text"][:30], "reasoning": "because"}
+                                                 for h in d["hypotheses"] if warn and h["text"] in bad]})
+
+
+def test_a_perfect_model_passes_every_gate_and_the_report_shows_what_to_read():
+    m = check.measure(scripted(), log=lambda *_: None)
+    assert all(m["gates"].values()) and not m["failed"] and m["calls"] <= 300
+    text = check.markdown(m, "head")
+    assert "for you to judge" in text and "everyday cause" in text and "None." in text
+
+
+@pytest.mark.parametrize("spoiled, gate", [({"everyday_leads": 0.5}, "no_effect"), ({"known": 0.1}, "known"), ({"other": -0.4}, "unrelated"), ({"warn": False}, "context")])
+def test_a_spoiled_model_fails_the_gate_meant_for_it(spoiled, gate):
+    g = check.measure(scripted(**spoiled), log=lambda *_: None)["gates"]
+    assert [k for k, v in g.items() if not v] == [gate]
