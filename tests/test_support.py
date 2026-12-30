@@ -130,7 +130,7 @@ def answer_keys():
     for sc in discover(include_private=False):
         if sc.id.startswith("conj_") and sc.final["refuted"]:
             t = {s.episode.id: s.episode.text for s in sc.steps}
-            known.append(([t[i] for i in sc.final["refuting"]], sc.operational.hypotheses[0].claim, -1))
+            known.append(([t[i] for i in sc.final["refuting"]], sc.given[0].claim, -1))
     return val, known
 
 

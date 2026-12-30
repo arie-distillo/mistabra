@@ -54,13 +54,14 @@ st.kind("H1", "spoil")                          # working | baseline | unlinked
 st.compare("H1", "spoil").label                 # stands out | not distinguished | a baseline does better | no baselines yet
 ```
 
-A complete example that also runs without a model: [`examples/ontology_cold_store.py`](../examples/ontology_cold_store.py).
+A complete example that also runs without a model: [`examples/cold_store.py`](../examples/cold_store.py).
 
 | Call | What it does |
 |---|---|
 | `observe(j, gw, observation)` | Takes in one observation and does everything that follows from it. Returns the ids of the new hypotheses that still stand. |
 | `observe(..., about=("H1",), by="maya")` | A person asks to have it checked against `H1`. It is then relevant because they say so, and Mistabra raises no working hypotheses of its own. |
 | `observe(..., about=("H1",), by="maya", reason="...")` | The same, with her reason. Without one, the link is an intuition: it is marked Lambda and stays hers, and Mistabra works out its reasoning and value. |
+| `observe(..., matters_to=("spoil",), by="maya")` | She says it matters to this risk, without knowing how: Mistabra keeps it as relevant and works out what may lie behind it. |
 | `point_out(j, gw, "o1", ("H1",), by="maya")` | The same for an observation that is already there |
 | `study(j, gw, ("H1",))` | Links, checks and assesses a hypothesis that a person added or reworded. |
 | `j.add(kind, by=..., ...)` | Records one event. A forbidden one raises `NotAllowed`, and nothing is recorded. |
@@ -140,7 +141,7 @@ Record them in the journal with `thresholds_set`, so that playback shows an earl
 
 ## 8. Measured
 
-Fourteen synthetic scenarios with Qwen 3.5 27B through OpenRouter, on 30 December 2026. Three independent runs of version 0.14.0.dev13. The checks were set in advance (`python -m testbed.compare`).
+Fourteen synthetic scenarios with Qwen 3.5 27B through OpenRouter, on 30 December 2026. Three independent runs of version 0.14.0.dev13. The checks were set in advance. Version 0.14.0.dev16 gives the same results on the recorded answers of all three runs; `python -m testbed.run --live --set first` repeats them.
 
 | Check | Run 1, 2, 3 | |
 |---|---|---|
@@ -155,7 +156,7 @@ Fourteen synthetic scenarios with Qwen 3.5 27B through OpenRouter, on 30 Decembe
 
 The limits of the first and fifth check come from the engine that Mistabra used before; [testbed.md](testbed.md#compared-with-the-earlier-engine) shows both.
 
-The one false alarm: Mistabra joined the analyst's two correct hypotheses about a ransomware case and added a fact from the observations. It invents no new cause, but it counts as an alarm by the rule set in advance.
+The one false alarm: Mistabra joined the analyst's two correct hypotheses about a ransomware case and added a fact from the observations. It invents no new cause, but it counted as an alarm by the rule set in advance. Since dev16 the testbed lists a hypothesis that builds on an analyst's for a person to judge and no longer counts it.
 
 ## 9. Known weaknesses
 
@@ -169,5 +170,5 @@ The one false alarm: Mistabra joined the analyst's two correct hypotheses about 
 ## 10. Not there yet
 
 - Deriving risks from the context: a person writes them.
-- Measured with the new ontology: requests hidden in observations, reworded observations, and the reasoning written for intuitions.
+- Measured with a model: the other 26 scenarios, requests hidden in observations, reworded observations, and the reasoning written for intuitions.
 - A screen: this is a library.

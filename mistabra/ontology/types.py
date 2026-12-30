@@ -10,7 +10,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ..core.types import Document
 
 Status = Literal["proposed", "confirmed", "rejected"]
 
@@ -20,6 +19,12 @@ class Frozen(BaseModel):
 
 
 # ---------------------------------------------------------------- entities
+class Document(Frozen):
+    id: str
+    title: str = ""
+    text: str
+
+
 class Context(Frozen):
     """Mission, rules, background and assumptions. Never treated as an observation."""
     version: str = "0"

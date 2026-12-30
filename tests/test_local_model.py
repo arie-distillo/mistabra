@@ -32,7 +32,7 @@ class H(BaseHTTPRequestHandler):
         if "--enable-auto-tool-choice" not in a or "--tool-call-parser" not in a:       # as vLLM does
             self.send_response(400); self.send_header("Content-Length", "9"); self.end_headers(); return self.wfile.write(b"no parser")
         t = b["tools"][0]["function"]
-        args = {{"radars": [{{"query": "q"}}]}} if "radars" in t["parameters"]["properties"] else {{"name": "Paris"}} if t["name"] == "city" else {{"relevant": False, "confidence": 0.9, "asks_assessor": False}}
+        args = {{"name": "Paris"}} if t["name"] == "city" else {{"relevant": False, "asks_assessor": False, "reasoning": "nothing to do with it"}}
         self.out(json.dumps({{"id": "x", "object": "chat.completion", "created": 1, "model": model, "usage": {{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}},
             "choices": [{{"index": 0, "finish_reason": "tool_calls", "message": {{"role": "assistant", "content": None,
             "tool_calls": [{{"id": "c", "type": "function", "function": {{"name": t["name"], "arguments": json.dumps(args)}}}}]}}}}]}}).encode())

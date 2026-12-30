@@ -204,12 +204,14 @@ def serve(b: Build, *, thinking: bool = False, vllm: str = "vllm", log: Path = P
 
 
 def check(n: int = 16, say=print, limit: float = 180) -> dict:
-    """Ask the model real questions (three calls for each of `n` observations of the testbed), as many at once as it serves. After `limit`
+    """Ask the model real questions (what follows from each of `n` observations of the testbed), as many at once as it serves. After `limit`
     seconds no new observation is started: enough to know the speed."""
     from concurrent.futures import ThreadPoolExecutor
 
-    from mistabra.core import Core, Settings, TrajectoryInput
+    from mistabra.core import Core, Settings
     from mistabra.core.llm.base import LLMError
+
+    from mistabra.ontology import Journal, Observation, observe
 
     from .properties import sample
     core = Core(Settings.from_env(cache_path=None, cache_salt=f"check{time.time()}"))
@@ -224,7 +226,9 @@ def check(n: int = 16, say=print, limit: float = 180) -> dict:
             return
         sc, step = item
         try:
-            core.assess(sc.mission, sc.operational, TrajectoryInput(episode=step.episode, risk=sc.mission.active_risks[0].id))
+            j = Journal()
+            j.add("risk_set", by="testbed", risk={"id": "r", "text": sc.mission.active_risks[0].text.strip()})
+            observe(j, core.gw, Observation(id="O", text=step.episode.text, source=step.episode.source))
         except LLMError as e:
             failed.append(str(e)[:200])
         done += 1

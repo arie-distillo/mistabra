@@ -102,7 +102,7 @@ illustration, not a recorded run.
 ```bash
 pip install -e ".[dev]"
 cp .env.example .env                       # provider, model, key (local models supported)
-python examples/ontology_cold_store.py     # --offline runs it without a model: shows the flow, not the reasoning
+python examples/cold_store.py     # --offline runs it without a model: shows the flow, not the reasoning
 ```
 
 ```python

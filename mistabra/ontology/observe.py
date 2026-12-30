@@ -201,11 +201,17 @@ def point_out(j: Journal, gw, observation: str, hypotheses: tuple[str, ...], *, 
     record(j, assess_support(gw, j.state, (observation,), tuple(dict.fromkeys((*hypotheses, *others))), recorder=recorder))
 
 
-def observe(j: Journal, gw, observation: Observation, *, about: tuple[str, ...] = (), by: str | None = None, reason: str = "", recorder=None) -> tuple[str, ...]:
+def observe(j: Journal, gw, observation: Observation, *, about: tuple[str, ...] = (), by: str | None = None, reason: str = "",
+            matters_to: tuple[str, ...] = (), recorder=None) -> tuple[str, ...]:
     """Take in one observation. Returns the ids of the hypotheses it led to, those that still stand.
     `about`: hypotheses that a person (`by`) asks to have it checked against. Then it is relevant because they say so, and Mistabra answers
     that question: it assesses, and looks for an everyday explanation to compare with, but raises no working hypotheses of its own.
-    Without a `reason` the link is an intuition: it is marked Lambda and stays theirs, and Mistabra works out the reasoning and the value."""
+    Without a `reason` the link is an intuition: it is marked Lambda and stays theirs, and Mistabra works out the reasoning and the value.
+    `matters_to`: risks that a person says it matters to, without knowing how. Mistabra doesn't doubt that, and looks for a hypothesis."""
+    if matters_to and (by is None or by == MISTABRA):
+        raise ValueError("only a person says that something matters: say who, with `by`")
+    if gone := [r for r in matters_to if r not in j.state.risks]:
+        raise KeyError(f"no such risk: {', '.join(gone)}")
     _may_point(j, about, by)
     if not any(r.active for r in j.state.risks.values()):
         raise ValueError("there is no active risk or objective to watch for")
@@ -215,9 +221,12 @@ def observe(j: Journal, gw, observation: Observation, *, about: tuple[str, ...] 
     if about:
         _point(j, o, about, by, reason)
         risks = [r for r in risks if j.state.is_relevant(o, r)]
+    for r in matters_to:
+        j.add("relevance_set", by=by, observation=o, risk=r, relevant=True, why=reason or "it matters; no reason given")
+    open_ = [r for r in risks if r not in matters_to]
     with ThreadPoolExecutor(max(1, gw.settings.concurrency)) as ex:
         st = j.state
-        for r, (yes, why) in (() if about else zip(risks, list(ex.map(lambda r: select(gw, st, o, r, recorder=recorder), risks)))):
+        for r, (yes, why) in (() if about else zip(open_, list(ex.map(lambda r: select(gw, st, o, r, recorder=recorder), open_)))):
             j.add("relevance_set", by=MISTABRA, observation=o, risk=r, relevant=yes, why=why)
     relevant = [r for r in risks if j.state.is_relevant(o, r)]
     if not relevant:

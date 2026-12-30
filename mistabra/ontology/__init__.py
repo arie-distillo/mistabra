@@ -1,4 +1,4 @@
-"""The new foundation of Mistabra: the ontology (docs/ontology.md), beside the engine that `mistabra.core` still runs on.
+"""The method of Mistabra (docs/mistabra_ontology_spec_v4.md; the design behind it: docs/ontology.md).
 
     from mistabra.ontology import Journal
     j = Journal("case.sqlite")

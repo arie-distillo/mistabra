@@ -2,12 +2,11 @@
 type, caches the validated output by (prompt id, version, provider, model, input), records every call for
 provenance (including how many attempts the model needed), and logs failed calls with their full message history.
 
-The layer keeps no state between `assess` calls besides this cache: in memory, or on disk when
+Nothing is kept between calls besides this cache: in memory, or on disk when
 `Settings.cache_path` is set, so repeated testbed runs are cheap and identical inputs return identical outputs.
 
 `call` is synchronous and thread-safe. Every model request runs on one background event loop shared by all gateways,
-at most `Settings.concurrency` at a time, so callers can fan out independent calls from threads (the core does:
-radar reads, risks, groups) without sharing HTTP clients across event loops.
+at most `Settings.concurrency` at a time, so callers can fan out independent calls from threads  without sharing HTTP clients across event loops.
 """
 from __future__ import annotations
 
@@ -24,9 +23,20 @@ from pydantic_ai import Agent, capture_run_messages
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 
-from ..types import LLMCallRecord
 from .base import LLMBudgetError, OUTPUT_RETRIES, LLMAuthError, LLMError, LLMOutputError, LLMTransportError
 from .prompts import PROMPTS
+
+
+class LLMCallRecord(BaseModel):
+    task: str
+    prompt_version: str
+    model: str
+    cached: bool
+    ok: bool
+    latency_ms: int
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    retries: int = 0                       # validation failures sent back to the model before it answered
 
 
 class _Cache:
@@ -112,7 +122,7 @@ def _retry_reasons(messages) -> list[str]:
 
 
 class Recorder:
-    """Collects the calls made for one `assess` call, for its provenance. `label` (the episode id) tags the call log."""
+    """Collects the calls made for one piece of work. `label` tags them in the call log."""
     def __init__(self, label: str | None = None):
         self.calls: list[LLMCallRecord] = []
         self.label = label

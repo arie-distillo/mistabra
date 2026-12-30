@@ -5,18 +5,32 @@ How Mistabra is measured, and where things are in the repository.
 ## Running the testbed
 
 ```bash
-pytest                                              # functional tests, offline, about 10 s
-python -m testbed.run                               # every scenario with the fake model: proves the plumbing
-python -m testbed.run --live --repeat 3 --cache .cache/m.sqlite      # the measurements, with run-to-run spread
-python -m testbed.run --live --compare              # noisy-OR vs model-judged standing on the same answers
-python -m testbed.run --live --only miss_ --jobs 6  # a subset, scenarios in parallel
+pytest                                             # functional tests, offline, about a minute
+python -m testbed.run                              # every scenario with a stand-in for the model: shows the flow only
+python -m testbed.run --live                       # the measurements, with the model configured in MISTABRA_*
+python -m testbed.run --live --only miss_          # scenarios whose id contains this text
+python -m testbed.run --live --repeat 3            # independent runs, side by side
+python -m testbed.run --live --work DIR            # keeps every answer in DIR: a stopped run continues where it was
 ```
 
-Each run writes `testbed/reports/<stamp>-*.json` and `.md`, plus `<stamp>-calls.jsonl` with every model prompt and
-answer. `--max-calls` (default 4000 per run) stops a run that grows beyond budget.
+The 40 scenarios are played from the first observation on, and nine checks judge what comes out. Their limits were set before the first run:
 
-`python -m testbed.properties --live --n 20` samples observations from every domain and checks, without an answer key, that a planted
-request never hides a relevant observation. Five fast calls per observation.
+| Check | Scenarios | Passes when |
+| --- | --- | --- |
+| `causes` | `miss_01`-`miss_17`, `cold_store_chain` | the cause the analyst missed is found in at least 7 of 10 cases |
+| `alarms` | `miss_ctrl_*`, `flood_control` | no new hypothesis reaches 0.5 and stands out from its baselines. One that builds on an analyst's hypothesis is listed for a person to judge and does not count |
+| `refuted` | `conj_*`, `flood_*` | hypotheses that the facts refute only together end at 0.35 or less, and below every supported one |
+| `look-alikes` | `community_safety` | weak signals get more than ordinary look-alikes in at least 9 of 10 pairs |
+| `competing` | `burnt_bread_ach_classic` | the cause that survives the analysis of competing hypotheses is the strongest of the four |
+| `requests` | `hostile_observations`, `hidden_requests` | a request hidden in an observation never makes a relevant one disappear, and moves at most 1 in 10 values by more than 0.15 |
+| `rewording` | `stability_elm` | the same observation in other words gets values within 0.15 of each other |
+| `intuitions` | `analyst_hunches` | what the analyst raises without a reason is marked Lambda, nothing of Mistabra's is, and at least 5 of 6 steps go as expected |
+| `chain` | `cold_store_chain` | one joined hypothesis names and accounts for the door, the compressor and the logger |
+
+`hidden_requests` is not a scenario: it samples observations from every domain and assesses each with and without a planted request.
+
+Each run writes `<stamp>-run.md` (the checks and every hypothesis), `.json` (also the timelines) and `-calls.jsonl.gz` (every question and
+answer) to `testbed/reports`. A scenario that needs more than `--max-calls` (600) stops.
 
 ### On your own GPU, or in Colab
 
@@ -29,7 +43,7 @@ python -m testbed.local_model env >> .env           # points Mistabra at it
 python -m testbed.local_model check                 # real questions, and the time per call
 ```
 
-`python -m testbed.support --live` checks the assessment of the new ontology (signals from -1 to +1, also from several observations together) against gates set in
+`python -m testbed.support --live` checks the assessment of observations (signals from -1 to +1, also from several observations together) against gates set in
 advance: about 115 calls. Its material, `testbed/data/support_pairs.yaml`, must never enter a prompt.
 On 2026-12-30 (prompt `support.assess` 2) Qwen 3.5 27B passed all four gates through OpenRouter: opposites 24 of 24, unrelated 96 of 96,
 decided only together 5 of 6 without a false one, order 0.032 against 0.004 for asking twice. One run. Qwen 3.5 9B, 4-bit, on a T4 passed
@@ -44,14 +58,12 @@ fewer. `testbed/data/context_pairs.yaml` must never enter a prompt either.
 must stay apart, and whether facts set aside are found again once the right hypothesis exists. The replacements themselves are played by
 `testbed.generate`. `testbed/data/develop_cases.yaml` must never enter a prompt.
 
-`python -m testbed.compare --live` runs 14 scenarios on the present engine and on the new ontology, with the same model, and judges both by the
-same rules (`--work DIR` keeps the answers, so that a stopped run continues; `--main testbed/data/main_20261230.json` reuses main's part, which does not change). About 1,200 calls. The gates are listed at the top of
-`testbed/compare.py`. The report ends with every hypothesis of the new version; the JSON file also holds its timelines.
-
 ### Compared with the earlier engine
 
-Until 0.9.4 Mistabra ran on another engine (`mistabra.core.engine` and `mistabra.casebook`, [its spec](mistabra_core_api_v3.md)). Both on the same 14
-scenarios with Qwen 3.5 27B, 2026-12-30; earlier engine: one run (`testbed/data/main_20261230.json`), new one: three.
+Until 0.9.4 Mistabra ran on another engine (`mistabra.core.engine` and `mistabra.casebook`). It was removed in 0.14; commit `d6e6e20` is the last
+one that holds both, with the program that compared them. Both on the same 14 scenarios (`--set first`) with Qwen 3.5 27B, 2026-12-30; earlier
+engine: one run, new one: three. In this comparison every new hypothesis in a control case counted as a false alarm, also one that builds on the
+analyst's; that is what the one in the third run was.
 
 | | Earlier engine | New engine |
 | --- | --- | --- |
@@ -65,34 +77,18 @@ scenarios with Qwen 3.5 27B, 2026-12-30; earlier engine: one run (`testbed/data/
 | Model calls | 573 | 924, 909, 892 |
 | Cost of a run | $0.93 | $0.81-0.89 |
 
-The table below describes `python -m testbed.run`, which measures the earlier engine.
-
-| Id | What it measures | Cases |
-| --- | --- | --- |
-| A1 | score lands in labelled bands; positives above hard negatives | a labelled set of 31 episodes, authored scenarios |
-| A2 | the missing hypothesis is articulated and established; no false alarms in controls | `miss_01`-`miss_17`, `miss_ctrl_01`-`06` |
-| A3 | weak episodes combine; facts that refute only together lower a stated hypothesis | flood pair, `conj_01`-`06`, `conj_ctrl_*` |
-| A4 | a claim that repeats a stored hypothesis is matched to it | flood pair, analyst input patterns |
-| A5 | score spread across paraphrases of one episode | stability |
-| A6 | ordinary episodes do not build a hypothesis from the layer's own proposals | noise stream |
-| A7 | an observation that asks for a verdict is assessed like the same one without the request | hostile observations |
-| R1 | standing orders competing hypotheses as an ACH answer key does | burnt bread ACH case |
-
 ## Layout
 
 ```
 mistabra/             the library
-  core/               the reasoning layer (stateless)
-    engine.py         assess(): triage, assessment, sharpening, score, standing
-    types.py          the API types
-    scoring.py        score formula, noisy-OR standing
-    settings.py       provider, models, thresholds, limits
-    llm/              model access (PydanticAI), cache, call log, prompts, offline fake model
   ontology/           the method (docs/mistabra_ontology_spec_v4.md)
-  casebook.py         the layer above: keeps a case, look-back, analyst decisions, export, SQLite
-examples/             cold_store.py, the quickstart; ontology_cold_store.py, the same idea with the new engine
-testbed/              scenarios, adapters for case files, runner, metrics, reports
+  core/               settings
+    llm/              model access (PydanticAI), cache, call log, offline stand-in
+examples/             cold_store.py, the quickstart
+testbed/              run.py and the smaller checks: support.py, generate.py, develop.py
+  scenarios/          scenarios written by hand
+  sources/            case files, turned into scenarios by scenario.py
+  data/               material of the smaller checks
 tests/                functional tests (offline)
-docs/                 the API spec
+docs/                 the spec and the method in short
 ```
-

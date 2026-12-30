@@ -24,7 +24,6 @@ steps:
       source: weather service
       credibility: 0.9
       occurred: "2026-10-20T08:00:00Z"
-    risk: flood
     expect: {band: weak}
   - label: drains_cleared
     episode:
@@ -34,7 +33,6 @@ steps:
       source: public works report
       credibility: 0.9
       occurred: "2026-10-21T09:00:00Z"
-    risk: flood
     expect: {matches: "step:rain", stance: weakens}   # counter-evidence attaches to the drainage hypothesis, marked weakens
 final:
   jointly_strong: {hypothesis: "step:rain", min_standing: 0.4, max_single: 0.5}

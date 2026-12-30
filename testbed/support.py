@@ -130,7 +130,7 @@ def conjunctions(run: Runner) -> dict:
         sc, new = ask
         obs = [(s.episode.id, s.episode.text) for s in sc.steps]
         obs = [o for o in obs if o[0] not in new] + [o for o in obs if o[0] in new]
-        st = state_of(obs, [("H", sc.operational.hypotheses[0].claim)])
+        st = state_of(obs, [("H", sc.given[0].claim)])
         got = assess_support(run.core.gw, st, new).signals
         run.leaning += leaning(got, st)
         against = [s for s in got if s.value <= -DECISIVE]

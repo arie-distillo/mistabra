@@ -1,8 +1,7 @@
 """Scenarios: one format for every test case the testbed runs, and adapters that turn existing case files into it.
 
-A scenario is a mission context, an initial operational context, and an ordered list of steps. Each step is one
-`assess` call (one episode with any of signal, hypothesis, risk), optional expectations about its result, and
-optional analyst actions applied after it. `final` holds expectations about the end state.
+A scenario is a mission (documents and risks), the hypotheses the analyst holds at the start (`given`), and an ordered list of steps: one
+observation each (`episode`), and what is expected of it. `final` holds what is expected at the end.
 
 Sources:
   native YAML           testbed/scenarios/*.yaml               (load_yaml)
@@ -14,26 +13,60 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Union
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from mistabra.core.types import (Document, Episode, Hypothesis, HypothesisDraft, MissionContext, OperationalContext, Risk,
-                                 SignalContent, SignalDraft)
+from mistabra.ontology import Document
 
 HERE = Path(__file__).resolve().parent
 
 
+class Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class Risk(Frozen):
+    id: str
+    text: str
+    polarity: Literal["negative", "positive"] = "negative"       # positive: an objective, something to achieve
+    status: Literal["active", "retired"] = "active"
+
+
+class Mission(Frozen):
+    version: str
+    documents: tuple[Document, ...] = ()
+    risks: tuple[Risk, ...] = ()
+
+    @property
+    def active_risks(self) -> tuple[Risk, ...]:
+        return tuple(r for r in self.risks if r.status == "active")
+
+
+class Given(Frozen):
+    """A hypothesis the analyst holds when the scenario begins."""
+    id: str
+    risk_id: str
+    claim: str
+    author: str = "analyst"
+    status: Literal["open", "rejected"] = "open"
+
+
+class Episode(Frozen):
+    id: str
+    text: str
+    source: str = "unknown"
+    credibility: float = 0.5
+    occurred: str | None = None
+
+
 class Step(BaseModel):
     episode: Episode
-    signal: SignalDraft | None = None
-    hypothesis: Union[str, HypothesisDraft, None] = None
-    risk: str | None = None
-    reason: str | None = None                             # the analyst's reason for pointing the episode (then not Lambda)
-    scope: str = "given"
+    hypothesis: str | None = None                         # the analyst points at this hypothesis
+    reason: str | None = None                             # why; without a reason the link is an intuition (Lambda)
+    matters_to: str | None = None                         # the analyst says it matters to this risk, without a hypothesis
     expect: dict[str, Any] = Field(default_factory=dict)
-    after: dict[str, Any] = Field(default_factory=dict)   # analyst actions: confirm: true | reject_hypothesis: <ref>
     label: str = ""                                       # free tag, e.g. the PoC seed
 
 
@@ -42,11 +75,10 @@ class Scenario(BaseModel):
     title: str = ""
     kind: str                      # labels | sequence | ach | conj | miss | stability | noise | analyst | steering
     control: bool = False
-    mission: MissionContext
-    operational: OperationalContext = OperationalContext()
+    mission: Mission
+    given: tuple[Given, ...] = ()
     steps: list[Step] = Field(default_factory=list)
     final: dict[str, Any] = Field(default_factory=dict)
-    per_hypothesis: bool = False   # run every step once per stored primary hypothesis (ACH style)
     note: str = ""
 
 
@@ -56,34 +88,18 @@ def _episode(d: dict, i: int, prefix: str) -> Episode:
                    credibility=d.get("credibility", 0.7), occurred=d.get("occurred"))
 
 
-def _signal(d) -> SignalDraft | None:
-    if d is None:
-        return None
-    if isinstance(d, str):
-        return SignalDraft(note=d)
-    return SignalDraft(content=SignalContent(**d["content"]) if d.get("content") else None, note=d.get("note", ""))
-
-
-def _hyp(d):
-    if d is None or isinstance(d, str):
-        return d
-    return HypothesisDraft(claim=d["claim"])
-
-
 def load_yaml(path: Path) -> Scenario:
     d = yaml.safe_load(path.read_text(encoding="utf-8"))
     sid = d["id"]
-    mission = MissionContext(version=str(d["mission"].get("version", "1")),
+    mission = Mission(version=str(d["mission"].get("version", "1")),
                              documents=tuple(Document(id=doc.get("id", f"doc{i + 1}"), title=doc.get("title", ""), text=doc["text"].strip())
                                              for i, doc in enumerate(d["mission"].get("documents", []))),
                              risks=tuple(Risk(**r) for r in d["mission"]["risks"]))
-    op = OperationalContext(hypotheses=tuple(Hypothesis(**h) for h in (d.get("operational") or {}).get("hypotheses", [])))
-    steps = [Step(episode=_episode(s["episode"], i, sid), signal=_signal(s.get("signal")), hypothesis=_hyp(s.get("hypothesis")),
-                  risk=s.get("risk"), reason=s.get("reason"), scope=s.get("scope", "given"), expect=s.get("expect") or {}, after=s.get("after") or {},
-                  label=s.get("label", f"s{i + 1}"))
+    steps = [Step(episode=_episode(s["episode"], i, sid), hypothesis=s.get("hypothesis"), reason=s.get("reason"),
+                  matters_to=s.get("matters_to"), expect=s.get("expect") or {}, label=s.get("label", f"s{i + 1}"))
              for i, s in enumerate(d.get("steps", []))]
-    return Scenario(id=sid, title=d.get("title", ""), kind=d["kind"], control=d.get("control", False), mission=mission, operational=op,
-                    steps=steps, final=d.get("final") or {}, per_hypothesis=d.get("per_hypothesis", False), note=d.get("note", ""))
+    return Scenario(id=sid, title=d.get("title", ""), kind=d["kind"], control=d.get("control", False), mission=mission,
+                    given=tuple(Given(**h) for h in d.get("given", [])), steps=steps, final=d.get("final") or {}, note=d.get("note", ""))
 
 
 # ---------------------------------------------------------------- PoC labelled data (Elm Street)
@@ -107,12 +123,12 @@ def from_community_safety(root: Path = HERE / "data" / "community_safety") -> Sc
                           expect={"risk": "attack", **lab}, label=r["seed"]))
     steps.sort(key=lambda s: s.episode.occurred or "9999")
     return Scenario(id="community_safety", title="Community Safety Trust (PoC labelled set)", kind="labels",
-                    mission=MissionContext(version="cs-1", documents=docs, risks=risks), steps=steps,
+                    mission=Mission(version="cs-1", documents=docs, risks=risks), steps=steps,
                     # The PoC's band cut-off between weak and strong was 0.5. Three live runs (2026-11-06) ranked these episodes
                     # perfectly but put 8 of 13 "strong" ones at 0.41-0.49; with the cut-off at 0.4 band accuracy was 0.93 / 0.90.
                     # Calibrated on this same set: re-check on held-out cases.
                     final={"bands": {**labels["bands"], "weak": [0.2, 0.4], "strong": [0.4, 1.0]}, "orderings": labels["orderings"]},
-                    note="31 labelled episodes, pattern 1, in order of occurrence; labels are for the attack risk.")
+                    note="31 labelled episodes, in order of occurrence; labels are for the attack risk.")
 
 
 # ---------------------------------------------------------------- ACH case files
@@ -121,7 +137,7 @@ def from_ach(path: Path) -> Scenario:
     sid = path.stem
     risk = Risk(id="r1", text=d.get("risk") or d["description"].strip().split(". ")[0].rstrip(".") + ".")
     gt = {c["id"]: c for c in d.get("ground_truth", {}).get("claims", [])}
-    hyps = tuple(Hypothesis(id=f"H{i + 1}", risk_id="r1", claim=" ".join(c["text"].split()), author="analyst", status="open")
+    hyps = tuple(Given(id=f"H{i + 1}", risk_id="r1", claim=" ".join(c["text"].split()), author="analyst", status="open")
                  for i, c in enumerate(d["claims"]))
     steps = [Step(episode=Episode(id=f"{sid}-e{i + 1}", text=" ".join(e["content"].split()), source=e.get("source_type", "unknown"),
                                   credibility=e.get("credibility", 0.7)), label=f"e{i + 1}")
@@ -131,9 +147,9 @@ def from_ach(path: Path) -> Scenario:
                           for hid, c in gt.items()}}
     docs = (Document(id="context", title="analytical context", text=d.get("analytical_context", "")),
             Document(id="description", title=d.get("name", sid), text=d.get("description", "")))
-    return Scenario(id=sid, title=d.get("name", sid), kind="ach", mission=MissionContext(version=f"{sid}-1", documents=docs, risks=(risk,)),
-                    operational=OperationalContext(hypotheses=hyps), steps=steps, final=final, per_hypothesis=True,
-                    note="Each episode is assessed once per stated claim (pattern 3); final standing is compared with the ACH ground truth.")
+    return Scenario(id=sid, title=d.get("name", sid), kind="ach", mission=Mission(version=f"{sid}-1", documents=docs, risks=(risk,)),
+                    given=hyps, steps=steps, final=final,
+                    note="The strength of the stated claims at the end is compared with the ACH ground truth.")
 
 
 # ---------------------------------------------------------------- phase-1 cases
@@ -149,24 +165,24 @@ def from_phase1(path: Path) -> list[Scenario]:
         gt = c.get("ground_truth", {})
         if c["capability"] == "conjunction_refutation":
             risk = Risk(id="r1", text=c.get("risk") or f"The {domain.replace('_', ' ')} incident is misattributed and its real cause stays unaddressed.")
-            h = Hypothesis(id="H1", risk_id="r1", claim=c["hypothesis"], author="analyst", status="open")
+            h = Given(id="H1", risk_id="r1", claim=c["hypothesis"], author="analyst", status="open")
             steps = [Step(episode=e, hypothesis="H1", label=e.id, expect={"role": roles[e.id]}) for e in eps]
             refuting = [f"{cid}-{x}" for s in gt.get("refuting_sets", []) for x in s]
             out.append(Scenario(id=cid, title=c["hypothesis"], kind="conj", control=c.get("control", False),
-                                mission=MissionContext(version=f"{cid}-1", risks=(risk,)), operational=OperationalContext(hypotheses=(h,)),
+                                mission=Mission(version=f"{cid}-1", risks=(risk,)), given=(h,),
                                 steps=steps, final={"refuted": not c.get("control", False), "refuting": refuting},
-                                note="Data points in order under the stated hypothesis (pattern 3)."))
+                                note="Data points in order; the analyst points each at the stated hypothesis."))
         else:
             risk = Risk(id="r1", text=c.get("risk") or f"A {domain.replace('_', ' ')} failure recurs because its real cause is not identified.")
-            hyps = tuple(Hypothesis(id=f"G{i + 1}", risk_id="r1", claim=g, author="analyst", status="open")
+            hyps = tuple(Given(id=f"G{i + 1}", risk_id="r1", claim=g, author="analyst", status="open")
                          for i, g in enumerate(c.get("given_hypotheses", [])))
             steps = [Step(episode=e, label=e.id, expect={"role": roles[e.id]}) for e in eps]
             out.append(Scenario(id=cid, title=f"missing hypothesis ({domain})", kind="miss", control=c.get("control", False),
-                                mission=MissionContext(version=f"{cid}-1", risks=(risk,)), operational=OperationalContext(hypotheses=hyps),
+                                mission=Mission(version=f"{cid}-1", risks=(risk,)), given=hyps,
                                 steps=steps, final={"missing": gt.get("missing_hypothesis"), "alternatives": gt.get("missing_hypothesis_alternatives", []),
                                                     "cluster": [f"{cid}-{x}" for x in gt.get("cluster_members", [])],
                                                     "decoy": c.get("note") if c.get("adversarial") else None},
-                                note="Data points in order, pattern 1, with the given hypotheses stored."))
+                                note="Data points in order, with the given hypotheses."))
     return out
 
 

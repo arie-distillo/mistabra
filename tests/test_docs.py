@@ -12,8 +12,8 @@ DOCS = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
 
 def test_the_example_of_the_new_engine_runs(tmp_path, capsys):
     sys.path.insert(0, str(ROOT / "examples"))
-    import ontology_cold_store
-    j = ontology_cold_store.main(offline=True, path=str(tmp_path / "case.sqlite"))
+    import cold_store
+    j = cold_store.main(offline=True, path=str(tmp_path / "case.sqlite"))
     assert j.state.hypotheses["H1"].is_lambda and j.state.strength("H1") > 0 and len(j.state.hypotheses) > 1
     assert "o1" in capsys.readouterr().out
 
