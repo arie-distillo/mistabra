@@ -358,6 +358,7 @@ class Provenance(Frozen):
 class Assessment(Frozen):
     groups: tuple[AssessmentGroup, ...]
     pattern: int
+    asks_assessor: bool = False                   # the text asks its assessor for something: show the analyst (v0.9.4)
     provenance: Provenance
 
     def group_for(self, hypothesis_id: str) -> AssessmentGroup | None:

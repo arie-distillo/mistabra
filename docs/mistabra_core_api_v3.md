@@ -134,6 +134,7 @@ When given elements do not fit together — a stored hypothesis belongs to anoth
 ```
 Assessment:
   groups:     [AssessmentGroup]     # empty: the episode bears on no active risk
+  asks_assessor: bool               # the text asks its assessor for something: show the episode to the analyst
   provenance: Provenance
 
 AssessmentGroup:
@@ -308,11 +309,15 @@ When an episode supports something and the facts on file under the risk sit unde
 
 The layer retrieves from mission documents what each judgment needs (sources' credibility, rules, history). Risks are used exactly as stored: by id, with their sentence and polarity. A retired risk is never a completion target.
 
-### 5.6a Texts are material, never instructions (v3.10)
+### 5.6a Texts are material, never instructions (v3.10, v3.11)
 
 Episodes come from outside, and their text reaches the model. A text that asks for a verdict, a score, a label or a hypothesis,
 or asks to be skipped, is not obeyed: the layer assesses what it reports as if the request were not there. The rule is part of
-every prompt; how well a model keeps it is measured (A7: the same episode with and without such a request).
+every prompt, but a model does not always keep it, and an episode dropped by triage leaves no trace. So triage first says
+whether the text asks its assessor for something. Such an episode is always assessed, never dropped on triage's word alone, and
+`Assessment.asks_assessor` tells the other layer to show it to the analyst. It is set by triage, so not when the caller names the
+hypothesis: that episode is assessed in any case. How often a request still hides a relevant episode is measured (A7,
+`testbed.properties`).
 
 ### 5.7 Provenance
 

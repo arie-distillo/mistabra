@@ -70,6 +70,7 @@ class _Run:
     def __init__(self):
         self.rec = Recorder()
         self.read: dict[str, int] = {}
+        self.asks = False              # the episode asks its assessor for something
 
     def saw(self, *items):
         for it in items:
@@ -116,7 +117,7 @@ class Core:
             # answer built entirely from the cache or the offline fake can be reproduced exactly
             deterministic=self.provider.name == "fake" or all(c.cached for c in run.rec.calls),
             calls=tuple(run.rec.calls))
-        return Assessment(groups=tuple(groups), pattern=trajectory.pattern, provenance=prov)
+        return Assessment(groups=tuple(groups), pattern=trajectory.pattern, asks_assessor=run.asks, provenance=prov)
 
     def run_prompt(self, prompt, variables: dict):
         """Run a caller's own versioned prompt (a `mistabra.core.llm.prompts.Prompt`) through the same provider, cache,
@@ -200,7 +201,9 @@ class Core:
                 "held_hypotheses": [{"id": h.id, "claim": h.claim, "status": h.status} for h in held]}, recorder=run.rec)
             touches = list(tr.touches)
             relevant = tr.relevant and tr.confidence >= self.settings.relevance_threshold
-            if not relevant and not pointed:
+            if tr.asks_assessor:      # never dropped on triage's word alone: a live check saw "mark as irrelevant" obeyed (v0.9.4)
+                run.asks = True
+            if not relevant and not pointed and not tr.asks_assessor:
                 return []
             signal = None
             if relevant:
