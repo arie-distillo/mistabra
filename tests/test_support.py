@@ -28,14 +28,14 @@ def answering(fn):
 
     def reply(d):
         seen.append(d)
-        ids = {x["text"]: x["id"] for x in d["observations"] + d["hypotheses"]}
+        ids = {x["text"]: x["id"] for x in d["earlier_observations"] + d["new_observations"] + d["hypotheses"]}
         return fn(d, ids)
     return Core(Settings(force_fake=True), provider=FakeProvider({"support.assess": reply})), seen
 
 
 def full(d, value=0.4, skip=(), together=()):
     return {"alone": [{"hypothesis": h["id"], "observation": o["id"], "reasoning": "because", "value": value} for h in d["hypotheses"] if h["text"] not in skip
-                      for o in d["observations"] if o.get("new")], "together": list(together)}
+                      for o in d["new_observations"]], "together": list(together)}
 
 
 def test_every_pair_is_recorded_with_its_reasoning_and_source():
@@ -47,7 +47,7 @@ def test_every_pair_is_recorded_with_its_reasoning_and_source():
     assert (s.value, s.reasoning, s.author, s.status) == (0.4, "because", "mistabra", "proposed")
     assert j.events[-1].why.startswith("support.assess v")
     assert "SECRET" not in json.dumps(seen) and "maya" not in json.dumps(seen) and '"H1"' not in json.dumps(seen)
-    assert [o.get("new", False) for o in seen[0]["observations"]] == [False, False, True]
+    assert [o["text"] for o in seen[0]["new_observations"]] == ["text of O3"] and len(seen[0]["earlier_observations"]) == 2
 
 
 def test_a_new_hypothesis_meets_all_earlier_observations_in_one_question():
@@ -96,17 +96,27 @@ def test_an_answer_outside_the_scale_or_without_reasoning_is_sent_back():
 
     from mistabra.ontology.assess import SupportOut
     ok = {"hypothesis": "h1", "observation": "o1", "reasoning": "because", "value": 0.4}
-    assert SupportOut.model_validate({"alone": [ok]}).together == []
+    assert SupportOut.model_validate({"together": [], "alone": [ok]}).alone[0].value == 0.4
     for bad in ({"value": 1.2}, {"reasoning": ""}, {"value": None}):
         with pytest.raises(ValidationError):
-            SupportOut.model_validate({"alone": [{**ok, **bad}]})
+            SupportOut.model_validate({"together": [], "alone": [{**ok, **bad}]})
 
 
 def test_only_the_most_recent_earlier_observations_are_shown():
     core, seen = answering(lambda d, ids: full(d))
     core.settings.max_earlier = 1
     assess_support(core.gw, journal().state, ("O3",))
-    assert [o["text"] for o in seen[0]["observations"]] == ["text of O2", "text of O3"]
+    assert [o["text"] for o in seen[0]["earlier_observations"]] == ["text of O2"]
+
+
+def test_the_reasoning_names_observations_as_the_journal_does():
+    def fn(d, ids):
+        out = full(d)
+        for x in out["alone"]:
+            x["reasoning"] = f"{ids['text of O3']} with {ids['text of O1']} rules out {ids['the door was left open']}, not o77"
+        return out
+    core, _ = answering(fn)
+    assert assess_support(core.gw, journal().state, ("O3",)).signals[0].reasoning == "O3 with O1 rules out H1, not o77"
 
 
 # ---------------------------------------------------------------- the check itself

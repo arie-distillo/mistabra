@@ -17,6 +17,7 @@ import argparse
 import dataclasses
 import json
 import random
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,6 +29,7 @@ from mistabra.core import Core, Settings
 from mistabra.core.llm.base import LLMAuthError, LLMBudgetError, LLMError
 from mistabra.ontology import Journal
 from mistabra.ontology.assess import assess_support
+from mistabra.ontology.state import State
 
 from .properties import _again, _explanations, sample
 from .scenario import discover
@@ -50,7 +52,7 @@ def state_of(observations: list[tuple[str, str]], hypotheses: list[tuple[str, st
 class Runner:
     """Asks questions in parallel. A failed call costs that question, not the run."""
     def __init__(self, core: Core, log=print):
-        self.core, self.log, self.failed = core, log, []
+        self.core, self.log, self.failed, self.leaning = core, log, [], 0
 
     def map(self, one, items: list) -> list:
         done, last = 0, time.time()
@@ -71,6 +73,12 @@ class Runner:
                     self.log(f"    {done} of {len(items)} questions, {len(self.failed)} failed so far")
         with ThreadPoolExecutor(self.core.settings.concurrency) as ex:
             return list(ex.map(safe, items))
+
+
+def leaning(signals, st: State) -> int:
+    """How many decisive values of a single observation rest, in their own reasoning, on another one: they belong in a group."""
+    other = lambda s: any(re.search(rf"\b{re.escape(o)}\b", s.reasoning) for o in st.observations if o not in s.observations)
+    return sum(len(s.observations) == 1 and abs(s.value) >= DECISIVE and other(s) for s in signals)
 
 
 def opposites(run: Runner, pairs: list[dict]) -> dict:
@@ -101,6 +109,7 @@ def groups(run: Runner, items: list[dict]) -> list[dict]:
     def one(g):
         st = state_of([(f"P{i}", t) for i, t in enumerate(g["parts"])], [("H", g["hypothesis"])])
         got = assess_support(run.core.gw, st, (f"P{len(g['parts']) - 1}",)).signals
+        run.leaning += leaning(got, st)
         joint = [s for s in got if len(s.observations) > 1]
         return {"field": g["field"], "sign": g["sign"], "joint": [s.value for s in joint], "alone": [s.value for s in got if len(s.observations) == 1],
                 "ok": any(s.value * g["sign"] >= DECISIVE for s in joint), "why": [s.reasoning for s in joint]}
@@ -120,7 +129,9 @@ def conjunctions(run: Runner) -> dict:
         sc, new = ask
         obs = [(s.episode.id, s.episode.text) for s in sc.steps]
         obs = [o for o in obs if o[0] not in new] + [o for o in obs if o[0] in new]
-        got = assess_support(run.core.gw, state_of(obs, [("H", sc.operational.hypotheses[0].claim)]), new).signals
+        st = state_of(obs, [("H", sc.operational.hypotheses[0].claim)])
+        got = assess_support(run.core.gw, st, new).signals
+        run.leaning += leaning(got, st)
         against = [s for s in got if s.value <= -DECISIVE]
         return {"case": sc.id, "refuted": sc.final["refuted"], "all_at_once": len(new) > 1, "last": new[0] if len(new) == 1 else "all", "found": bool(against),
                 "joint": any(len(s.observations) > 1 for s in against), "signals": [{"observations": s.observations, "value": s.value, "reasoning": s.reasoning} for s in against]}
@@ -171,7 +182,7 @@ def measure(core: Core, *, n_order: int = 10, seed: int = 0, log=print) -> dict:
         "strangers": bool(o["strangers"]) and o["strangers_ok"] >= 0.9 * len(o["strangers"]),
         "together": t["found"] >= 5 and t["false"] == 0,
         "order": r["values"] > 0 and r["reversed"] <= r["again"] + 0.05}
-    out.update(failed=run.failed, complete=full, seconds=round(time.time() - t0), calls=core.gw.stats["calls"] + r["calls"])
+    out.update(failed=run.failed, leaning=run.leaning, complete=full, seconds=round(time.time() - t0), calls=core.gw.stats["calls"] + r["calls"])
     return out
 
 
@@ -185,7 +196,8 @@ def markdown(m: dict, head: str) -> str:
            f"| Ruled out only by several facts together | {t['found']} of {t['cases']} cases, {t['false']} false in the controls | 5 of 6, none false | {ok(g['together'])} |",
            f"| Order of the list (mean change) | {r['reversed']}; asked twice: {r['again']} | at most 0.05 more | {ok(g['order'])} |", "",
            f"Of {t['tries']} tries with the last fact arriving, {t['tries_found']} were found, {t['as_group']} of them as a group. With all facts at once: {a['found']} of {a['cases']} cases, "
-           f"{a['false']} false in {a['controls']} controls. Small groups written for this check: {sum(x['ok'] for x in m['groups'])} of {len(m['groups'])}.", ""]
+           f"{a['false']} false in {a['controls']} controls. Small groups written for this check: {sum(x['ok'] for x in m['groups'])} of {len(m['groups'])}. "
+           f"Values given to one observation although their reasoning rests on another: {m['leaning']}.", ""]
     if not m["complete"]:
         out += [f"**Not complete:** {len(m['failed'])} questions failed.", *[f"- {cell(f)}" for f in m["failed"][:5]], ""]
     out += ["## Pairs", "", "| Field | Observation | Opposite | |", "| --- | --- | --- | --- |"]

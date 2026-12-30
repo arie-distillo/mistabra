@@ -12,6 +12,7 @@ by `visibility.view`, which leaves all that out.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from pydantic import Field
@@ -38,8 +39,8 @@ class GroupOut(Out):
 
 
 class SupportOut(Out):
+    together: list[GroupOut]             # first: a step that needs several observations is looked for before each one gets its own value
     alone: list[PairOut]
-    together: list[GroupOut] = Field(default_factory=list)
 
 
 SCALE = ("The scale: +0.9 the observation states it, or can hardly be read otherwise; +0.6 specific details point to it; +0.3 something points "
@@ -47,12 +48,20 @@ SCALE = ("The scale: +0.9 the observation states it, or can hardly be read other
          "less likely; -0.3 it cuts against a part of it; -0.6 it makes it clearly less likely; -1 if the observation is correct, the "
          "hypothesis cannot be true as worded. Use values in between.")
 
-SUPPORT = Prompt("support.assess", "1",
+SUPPORT = Prompt("support.assess", "2",
     "You assess how observations bear on hypotheses. The hypotheses come from different people. You are not told who, nor what any of them is "
     "for, and you do not guess. " + MATERIAL + " Output only valid JSON.",
-    "For every observation marked `new` and every hypothesis in `hypotheses`, say how much the observation, taken alone, speaks for the "
-    "hypothesis (+) or against it (-). `context` is background: use it to understand the observations, it is not itself an observation.\n"
-    "alone: one entry for EVERY pair of a new observation and a hypothesis, zero included. First the reasoning, then the value.\n"
+    "Assess what `new_observations` show about every hypothesis in `hypotheses`. `earlier_observations` were assessed before: use them only "
+    "in groups with a new one, and give them no entry of their own. `context` is background, not an observation.\n"
+    "First `together`: groups of two or more observations, at least one of them new, that TOGETHER show something about a hypothesis that none "
+    "of them shows by itself. For every hypothesis, go through the earlier observations and ask whether one of them and a new one combine:\n"
+    "- each supplies one step of a chain of reasoning, and only the whole chain decides, for or against (the book was returned by hand on "
+    "Monday; the reader was abroad all week: together they rule out that the reader returned it);\n"
+    "- together they show less than apart, because they report the same fact twice.\n"
+    "Name only the observations the step needs, state the step in the reasoning, and give the value of the whole group. Observations that "
+    "merely point the same way are not a group: they are added up elsewhere. Often there is none; then return an empty list.\n"
+    "Then `alone`: one entry for EVERY pair of a new observation and a hypothesis, zero included: how much that observation, by itself, speaks "
+    "for the hypothesis (+) or against it (-). First the reasoning, then the value.\n"
     "- " + SCALE + "\n"
     "- An observation speaks for a hypothesis when it makes it more likely, either as a result of it (if the library's roof leaks, wet "
     "books are to be expected) or as a condition for it (the roof repair was called off). A condition may be quite ordinary in itself.\n"
@@ -62,17 +71,10 @@ SUPPORT = Prompt("support.assess", "1",
     "- Judge each pair by itself. That another hypothesis in the list, or something ordinary, would explain the observation as well is no "
     "reason for a lower value. Several may get high values, or none.\n"
     "- Rate what the observation shows, not how alarming, detailed or plausible the hypothesis sounds.\n"
-    "- `alone` means alone: if a new observation says something about the hypothesis only when another observation is added, its value alone "
-    "is 0 and the pair of them belongs in `together`.\n"
-    "together: groups of two or more observations, at least one of them new, that TOGETHER show something about a hypothesis that their "
-    "separate values miss. Look for them actively, for every hypothesis:\n"
-    "- each supplies one step of a chain of reasoning, and only the whole chain decides, for or against (the book was returned by hand on "
-    "Monday; the reader was abroad all week: together they rule out that the reader returned it);\n"
-    "- together they show less than apart, because they report the same fact twice.\n"
-    "Name only the observations the step needs, state the step in the reasoning, and give the value of the whole group. Observations that "
-    "merely point the same way are not a group: they are added up elsewhere. Usually there is none; then return an empty list.\n"
-    "Use the ids as given. Schema: {\"alone\":[{\"hypothesis\":str,\"observation\":str,\"reasoning\":str,\"value\":-1..1}],"
-    "\"together\":[{\"hypothesis\":str,\"observations\":[str],\"reasoning\":str,\"value\":-1..1}]}", SupportOut, "reasoning")
+    "- Read it as if no other observation existed. If the reasoning needs another one, that step belongs in `together`, and the value here is "
+    "what is left without it, often 0 (that the reader was abroad says by itself nothing about who returned the book).\n"
+    "Use the ids as given. Schema: {\"together\":[{\"hypothesis\":str,\"observations\":[str],\"reasoning\":str,\"value\":-1..1}],"
+    "\"alone\":[{\"hypothesis\":str,\"observation\":str,\"reasoning\":str,\"value\":-1..1}]}", SupportOut, "reasoning")
 
 
 def _fake(d: dict) -> dict:
@@ -80,12 +82,11 @@ def _fake(d: dict) -> dict:
     deny = ("no fault", "not ", "never", "ruled out", "normal", "closed", "none")
     out = []
     for h in d["hypotheses"]:
-        for o in d["observations"]:
-            if o.get("new"):
-                v = fit_of(o["text"], h["text"])
-                v = 0.0 if v < 0.2 else v
-                out.append({"hypothesis": h["id"], "observation": o["id"], "reasoning": "words in common" if v else "nothing in common",
-                            "value": -v if any(w in o["text"].lower() for w in deny) else v})
+        for o in d["new_observations"]:
+            v = fit_of(o["text"], h["text"])
+            v = 0.0 if v < 0.2 else v
+            out.append({"hypothesis": h["id"], "observation": o["id"], "reasoning": "words in common" if v else "nothing in common",
+                        "value": -v if any(w in o["text"].lower() for w in deny) else v})
     return {"alone": out, "together": []}
 
 
@@ -125,16 +126,18 @@ def assess_support(gw, st: State, new: tuple[str, ...], hypotheses: tuple[str, .
         v = view(st, "assess_support", new=tuple(new), hypotheses=todo, reverse=reverse, earlier=gw.settings.max_earlier)
         out = gw.call(SUPPORT.id, v.given, prompt=SUPPORT, recorder=recorder)
         real = lambda x: v.names.get(x.strip())
+        # the reasoning is kept for people, and the neutral ids mean nothing outside this question
+        told = lambda x: re.sub(r"\b[oh]\d+\b", lambda m: v.names.get(m[0], m[0]), x.strip())
         for p in out.alone:
             o, h = real(p.observation), real(p.hypothesis)
             if o in new and h in todo and (o, h) not in alone:
-                alone[o, h] = Signal((o,), h, round(p.value, 3), p.reasoning.strip(), st.hypotheses[h].version)
+                alone[o, h] = Signal((o,), h, round(p.value, 3), told(p.reasoning), st.hypotheses[h].version)
         for g in out.together:
             h, obs = real(g.hypothesis), tuple(sorted({real(o) for o in g.observations if real(o) in st.observations}))
             named = {o.strip() for o in g.observations}
             # an id that does not exist means the group is not what the model says it is: leave it out rather than guess
             if h in todo and len(obs) == len(named) >= 2 and set(obs) & set(new) and (obs, h) not in groups:
-                groups[obs, h] = Signal(obs, h, round(g.value, 3), g.reasoning.strip(), st.hypotheses[h].version)
+                groups[obs, h] = Signal(obs, h, round(g.value, 3), told(g.reasoning), st.hypotheses[h].version)
         todo = tuple(h for h in want if any((o, h) not in alone for o in new))
     return Assessed(signals=(*alone.values(), *groups.values()), missing=tuple(p for p in pairs(want) if p not in alone),
                     source=f"{SUPPORT.id} v{SUPPORT.version}, {gw.model_for(SUPPORT.tier)}")

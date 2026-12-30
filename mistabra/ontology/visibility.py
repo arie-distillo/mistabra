@@ -86,6 +86,11 @@ def view(st: State, action: str, *, risk: str | None = None, new: tuple[str, ...
             names[f"o{n}"] = o
             x = st.observations[o]
             given["observations"].append({"id": f"o{n}", "text": x.text, "source": x.source, "occurred": x.occurred, **({"new": True} if o in new else {})})
+        if action == "assess_support":
+            # apart, not marked in one list: a small model does not notice a mark, and assesses everything it sees
+            seen = given.pop("observations")
+            given["earlier_observations"] = [x for x in seen if "new" not in x]
+            given["new_observations"] = [{k: v for k, v in x.items() if k != "new"} for x in seen if "new" in x]
     back = {v: k for k, v in names.items()}
     alive = {h.id: h.text for h in st.hypotheses.values() if h.status != "rejected"}
     if action in ("select", "generate_working", "refine_or_join"):
