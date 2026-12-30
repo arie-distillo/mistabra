@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,7 +77,9 @@ def name(b: Build, thinking: bool = False) -> str:
 
 def command(b: Build, *, thinking: bool = False, vllm: str = "vllm") -> list[str]:
     cmd = [vllm, "serve", b.model, "--served-model-name", name(b, thinking), "--port", str(PORT), "--host", "127.0.0.1", "--max-model-len", str(b.context),
-           "--max-num-seqs", str(b.parallel), "--gpu-memory-utilization", str(b.memory), "--language-model-only", "--generation-config", "vllm", *b.flags]
+           "--max-num-seqs", str(b.parallel), "--gpu-memory-utilization", str(b.memory), "--language-model-only", "--generation-config", "vllm",
+           # without these two, vLLM refuses the structured answers Mistabra asks for. The parser is the one for Qwen models
+           "--enable-auto-tool-choice", "--tool-call-parser", "qwen3_coder", *b.flags]
     # thinking on: the schema applies after the thinking. Off: no thinking at all, so nothing to separate
     return cmd + (["--reasoning-parser", "qwen3"] if thinking else ["--default-chat-template-kwargs", '{"enable_thinking": false}'])
 
@@ -96,17 +99,34 @@ def answers() -> bool:
         return False
 
 
+def ask(b: Build, thinking: bool, question: str, **more) -> dict:
+    """One question to the server; returns the answer's message. The first can take minutes on a small GPU, where code is still being compiled."""
+    body = {"model": name(b, thinking), "temperature": 0, "max_tokens": 2000 if thinking else 100, "messages": [{"role": "user", "content": question}], **more}
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=1200) as r:
+        return json.loads(r.read())["choices"][0]["message"]
+
+
 def sensible(b: Build, thinking: bool = False) -> bool:
-    """One easy question. A model that a GPU's number format does not suit starts normally and then writes nonsense.
-    The first answer can take minutes on a small GPU, where code for it is still being compiled."""
-    ask = {"model": name(b, thinking), "temperature": 0, "max_tokens": 2000 if thinking else 20,
-           "messages": [{"role": "user", "content": "What is the capital of France? Answer with the name of the city only."}]}
-    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", json.dumps(ask).encode(), {"Content-Type": "application/json"})
+    """A model that a GPU's number format does not suit starts normally and then writes nonsense."""
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=1200) as r:
-            return "paris" in (json.loads(r.read())["choices"][0]["message"].get("content") or "").lower()
+        return "paris" in (ask(b, thinking, "What is the capital of France? Answer with the name of the city only.").get("content") or "").lower()
     except (OSError, ValueError, KeyError, IndexError):
         return False
+
+
+def structured(b: Build, thinking: bool = False) -> str:
+    """Mistabra asks for every answer in a fixed structure. Returns what is wrong with such an answer, or nothing."""
+    tool = {"type": "function", "function": {"name": "city", "description": "Report the city.", "parameters": {
+        "type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"], "additionalProperties": False}}}
+    try:
+        m = ask(b, thinking, "What is the capital of France?", tools=[tool], tool_choice="required")
+        args = json.loads(m["tool_calls"][0]["function"]["arguments"])
+        return "" if isinstance(args.get("name"), str) else f"unexpected answer: {args}"
+    except urllib.error.HTTPError as e:
+        return f"{e}: {e.read().decode(errors='replace')[:500]}"
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+        return repr(e)
 
 
 def stop(p: subprocess.Popen) -> None:
@@ -155,6 +175,9 @@ def serve(b: Build, *, thinking: bool = False, vllm: str = "vllm", log: Path = P
         time.sleep(2)
     if not sensible(b, thinking):
         return give_up(f"{b.model} started, but does not answer sensibly on this GPU.")
+    if wrong := structured(b, thinking):
+        stop(p)
+        raise SystemExit(f"{b.model} runs, but gives no structured answers, which Mistabra needs: {wrong}")
     say(f"ready after {int(time.time() - t0)} s: {b.model}")
     return p, b
 

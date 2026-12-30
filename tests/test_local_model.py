@@ -29,8 +29,10 @@ class H(BaseHTTPRequestHandler):
             say = "!!!!!!" if "nonsense" in model else "Paris."
             return self.out(json.dumps({{"choices": [{{"message": {{"content": say}}}}]}}).encode())
         assert b["tool_choice"] == "required"
+        if "--enable-auto-tool-choice" not in a or "--tool-call-parser" not in a:       # as vLLM does
+            self.send_response(400); self.send_header("Content-Length", "9"); self.end_headers(); return self.wfile.write(b"no parser")
         t = b["tools"][0]["function"]
-        args = {{"radars": [{{"query": "q"}}]}} if "radars" in t["parameters"]["properties"] else {{"relevant": False, "confidence": 0.9, "asks_assessor": False}}
+        args = {{"radars": [{{"query": "q"}}]}} if "radars" in t["parameters"]["properties"] else {{"name": "Paris"}} if t["name"] == "city" else {{"relevant": False, "confidence": 0.9, "asks_assessor": False}}
         self.out(json.dumps({{"id": "x", "object": "chat.completion", "created": 1, "model": model, "usage": {{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}},
             "choices": [{{"index": 0, "finish_reason": "tool_calls", "message": {{"role": "assistant", "content": None,
             "tool_calls": [{{"id": "c", "type": "function", "function": {{"name": t["name"], "arguments": json.dumps(args)}}}}]}}}}]}}).encode())
@@ -104,6 +106,14 @@ def test_a_model_that_fails_makes_way_for_the_next(vllm, tmp_path, first, why):
         assert used == good and lm.answers() and any(why in x for x in said) and (tmp_path / "v-first.log").exists()
     finally:
         lm.stop(p)
+
+
+def test_a_server_that_refuses_structured_answers_is_noticed_at_the_start(vllm, tmp_path, monkeypatch):
+    cmd = lm.command
+    monkeypatch.setattr(lm, "command", lambda *a, **k: [x for x in cmd(*a, **k) if x not in ("--enable-auto-tool-choice", "--tool-call-parser", "qwen3_coder")])
+    with pytest.raises(SystemExit, match="no parser"):
+        lm.serve(lm.pick(15), vllm=vllm, log=tmp_path / "v.log", wait=20, say=lambda *_: None)
+    assert not lm.answers()
 
 
 def test_the_notebook_is_valid_and_its_code_compiles():
