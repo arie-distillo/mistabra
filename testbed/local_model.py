@@ -1,0 +1,162 @@
+"""Run Mistabra on a model served on this machine's own GPU (vLLM), for instance in Google Colab. No provider, no cost per call.
+
+    python -m testbed.local_model serve            # picks a build that fits the GPU, starts it, waits until it answers
+    python -m testbed.local_model check            # asks it real Mistabra questions and measures the time per call
+    python -m testbed.run --live --only cold_store # then anything that uses a model
+
+`notebooks/mistabra_colab.ipynb` does these steps in Colab. vLLM is kept in its own environment, because it brings its own PyTorch.
+Mistabra needs nothing special from the server: it is an OpenAI-compatible endpoint, and vLLM makes every answer follow the output
+schema Mistabra asks for.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+PORT = 8000
+VLLM_VERSION = "0.19.0"                           # needs >= 0.17 for Qwen 3.5; reported to match Colab's CUDA 12.8 (2026-07)
+
+
+@dataclass(frozen=True)
+class Build:
+    model: str                                    # Hugging Face id
+    gpu_gb: int                                   # the least GPU memory it needs, in GB as nvidia-smi reports it
+    context: int                                  # tokens per request, prompt and answer together
+    parallel: int                                 # requests served at once
+
+
+# Qwen 3.5 27B is the model of the published measurements, so results stay comparable. Largest first.
+BUILDS = (Build("Qwen/Qwen3.5-27B-FP8", 75, 32768, 24), Build("Qwen/Qwen3.5-27B-FP8", 38, 24576, 8),
+          Build("Qwen/Qwen3.5-27B-GPTQ-Int4", 22, 16384, 4))
+
+
+def gpu() -> tuple[str, int]:
+    """Name and memory (GB) of the first GPU; ('', 0) without one."""
+    if not shutil.which("nvidia-smi"):
+        return "", 0
+    out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout
+    if "," not in out:
+        return "", 0
+    name, mb = out.splitlines()[0].rsplit(",", 1)
+    return name.strip(), round(int(mb) / 1024)
+
+
+def pick(gb: int, model: str | None = None) -> Build:
+    """The best build for this much GPU memory. Another model can be asked for by its Hugging Face id: it gets the same limits."""
+    fit = next((b for b in BUILDS if gb >= b.gpu_gb), None)
+    if fit is None:
+        raise SystemExit(f"This GPU has {gb} GB; Qwen 3.5 27B needs at least {BUILDS[-1].gpu_gb} GB. In Colab choose an L4 or, better, an A100 "
+                         "(Runtime > Change runtime type).")
+    return Build(model, fit.gpu_gb, fit.context, fit.parallel) if model else fit
+
+
+def name(b: Build, thinking: bool = False) -> str:
+    """What the server calls the model. Mistabra's cache and reports use this name, so it tells builds, and thinking on or off, apart."""
+    return b.model + (":thinking" if thinking else "")
+
+
+def command(b: Build, *, thinking: bool = False, vllm: str = "vllm") -> list[str]:
+    cmd = [vllm, "serve", b.model, "--served-model-name", name(b, thinking), "--port", str(PORT), "--host", "127.0.0.1", "--max-model-len", str(b.context),
+           "--max-num-seqs", str(b.parallel), "--gpu-memory-utilization", "0.92", "--language-model-only", "--generation-config", "vllm"]
+    # thinking on: the schema applies after the thinking. Off: no thinking at all, so nothing to separate
+    return cmd + (["--reasoning-parser", "qwen3"] if thinking else ["--default-chat-template-kwargs", '{"enable_thinking": false}'])
+
+
+def environment(b: Build, *, thinking: bool = False) -> dict[str, str]:
+    """The MISTABRA_* variables that point Mistabra at the local server."""
+    return {"MISTABRA_PROVIDER": "openai", "MISTABRA_BASE_URL": f"http://127.0.0.1:{PORT}/v1", "MISTABRA_API_KEY": "local",
+            "MISTABRA_MODEL": name(b, thinking), "MISTABRA_FAST_MODEL": name(b, thinking), "MISTABRA_CONCURRENCY": str(b.parallel),
+            "MISTABRA_MAX_TOKENS": str(b.context // 2) if thinking else "4000"}
+
+
+def answers() -> bool:
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{PORT}/health", timeout=3) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
+def serve(b: Build, *, thinking: bool = False, vllm: str = "vllm", log: Path = Path("vllm.log"), wait: float = 2400, say=print) -> subprocess.Popen:
+    """Start the server in the background and return once it answers. If it stops first, the end of its log says why."""
+    if answers():
+        raise SystemExit(f"Something already answers on port {PORT}. Stop it first (in Colab: Runtime > Restart session).")
+    say(f"starting {b.model} ({b.context} tokens per request, {b.parallel} at once); the first time it also downloads the model")
+    with log.open("w") as f:
+        p = subprocess.Popen(command(b, thinking=thinking, vllm=vllm), stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+    t0 = last = time.time()
+    while not answers():
+        if p.poll() is not None or time.time() - t0 > wait:
+            p.poll() is None and p.terminate()
+            tail = "\n".join(log.read_text(errors="replace").splitlines()[-40:])
+            raise SystemExit(f"The model server did not start. The end of {log}:\n{tail}")
+        if time.time() - last > 60:
+            last = time.time()
+            say(f"  still starting ({int((last - t0) / 60)} min)")
+        time.sleep(2)
+    say(f"ready after {int(time.time() - t0)} s")
+    return p
+
+
+def check(n: int = 16, say=print) -> dict:
+    """Ask the model `n` real questions (first filter and full assessment) from the testbed, as many at once as it serves."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from mistabra.core import Core, Settings, TrajectoryInput
+    from mistabra.core.llm.base import LLMError
+
+    from .properties import sample
+    core = Core(Settings.from_env(cache_path=None, cache_salt=f"check{time.time()}"))
+    if core.provider.name == "fake":
+        raise SystemExit("No model is configured: set the MISTABRA_* variables first (see `environment`).")
+    failed: list[str] = []
+
+    def one(item):
+        sc, step = item
+        try:
+            core.assess(sc.mission, sc.operational, TrajectoryInput(episode=step.episode, risk=sc.mission.active_risks[0].id))
+        except LLMError as e:
+            failed.append(str(e)[:200])
+    t0 = time.time()
+    with ThreadPoolExecutor(core.settings.concurrency) as ex:
+        list(ex.map(one, sample(n, seed=1)))
+    dt, calls = time.time() - t0, core.gw.stats["calls"]
+    out = {"calls": calls, "failed": len(failed), "retries": core.gw.stats["retries"], "seconds": round(dt, 1),
+           "seconds_per_call": round(dt / calls, 2) if calls else None}
+    say(f"{calls} calls in {dt:.0f} s, {len(failed)} observations failed, {out['retries']} answers sent back")
+    for f in failed[:3]:
+        say("  " + f)
+    if calls:
+        say(f"at this speed, 500 calls take about {500 * dt / calls / 60:.0f} minutes")
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("what", choices=["serve", "check", "env"])
+    ap.add_argument("--model", help="another Hugging Face model id (default: Qwen 3.5 27B in the build that fits)")
+    ap.add_argument("--thinking", action="store_true", help="let the model think before it answers: slower, perhaps better")
+    ap.add_argument("--vllm", default=os.environ.get("VLLM", "vllm"), help="path of the vllm program")
+    a = ap.parse_args(argv)
+    if a.what == "check":
+        r = check()
+        return 1 if r["failed"] or not r["calls"] else 0
+    card, gb = gpu()
+    b = pick(gb, a.model)
+    if a.what == "env":
+        print("\n".join(f"{k}={v}" for k, v in environment(b, thinking=a.thinking).items()))
+        return 0
+    print(f"GPU: {card}, {gb} GB")
+    serve(b, thinking=a.thinking, vllm=a.vllm)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

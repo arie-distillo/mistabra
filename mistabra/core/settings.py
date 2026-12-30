@@ -98,6 +98,10 @@ class Settings:
                                             # episode is scored by its margin over the ordinary explanations and reach only)
     unconfirmed_cap: float = 0.8            # standing ceiling while nothing attached is confirmed by the analyst
     proposed_weight: float = 0.5            # weight of a `proposed` trajectory in standing; confirmed = 1, rejected = 0
+    # the ontology layer (mistabra.ontology); the present engine does not use these three
+    signal_floor: float = 0.2               # a signal weaker than this, for or against, is shown but does not add up
+    baseline_band: float = 0.2              # a hypothesis whose effect on the risk is weaker than this counts as a baseline
+    stands_out_margin: float = 0.2          # how much stronger than its best baseline a hypothesis must be to stand out
     relevance_threshold: float = 0.5        # triage confidence needed to proceed
     match_threshold: float = 0.6            # a 'supports' verdict on a held hypothesis needs this confidence
     max_baselines: int = 3
@@ -126,6 +130,9 @@ class Settings:
             concurrency=int(e.get("MISTABRA_CONCURRENCY") or 8),
             temperature=float(e.get("MISTABRA_TEMPERATURE") or 0.0),
             new_hypothesis_score=e.get("MISTABRA_NEW_HYPOTHESIS_SCORE", "fit"),
+            signal_floor=float(e.get("MISTABRA_SIGNAL_FLOOR") or 0.2),
+            baseline_band=float(e.get("MISTABRA_BASELINE_BAND") or 0.2),
+            stands_out_margin=float(e.get("MISTABRA_STANDS_OUT_MARGIN") or 0.2),
             max_calls=int(e["MISTABRA_MAX_CALLS"]) if e.get("MISTABRA_MAX_CALLS") else None,
         )
         for k, v in overrides.items():
@@ -144,7 +151,8 @@ class Settings:
             raise ValueError(f"standing must be 'judged' or 'noisy_or', not {self.standing!r}")
         if self.new_hypothesis_score not in ("fit", "margin"):
             raise ValueError(f"new_hypothesis_score must be 'fit' or 'margin', not {self.new_hypothesis_score!r}")
-        for name in ("relevance_threshold", "match_threshold", "proposed_weight", "unconfirmed_cap"):
+        for name in ("relevance_threshold", "match_threshold", "proposed_weight", "unconfirmed_cap", "signal_floor", "baseline_band",
+                     "stands_out_margin"):
             v = getattr(self, name)
             if not 0.0 <= v <= 1.0:
                 raise ValueError(f"{name} must be between 0 and 1, not {v}")
@@ -156,6 +164,12 @@ class Settings:
                 raise ValueError(f"{name} must be a whole number of at least 1, not {v!r}")
         if self.max_held is not None and (not isinstance(self.max_held, int) or self.max_held < 1):
             raise ValueError(f"max_held must be None (every held hypothesis) or a whole number of at least 1, not {self.max_held!r}")
+
+    def thresholds(self):
+        """The numbers the ontology layer uses, to be recorded in a journal (`thresholds_set`)."""
+        from ..ontology.combine import Thresholds
+        return Thresholds(signal_floor=self.signal_floor, baseline_band=self.baseline_band, stands_out_margin=self.stands_out_margin,
+                          proposed_weight=self.proposed_weight, unconfirmed_cap=self.unconfirmed_cap)
 
     @property
     def uses_real_llm(self) -> bool:

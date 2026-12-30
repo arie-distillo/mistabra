@@ -18,6 +18,17 @@ answer. `--max-calls` (default 4000 per run) stops a run that grows beyond budge
 `python -m testbed.properties --live --n 20` samples observations from every domain and checks, without an answer key, that a planted
 request never hides a relevant observation. Five fast calls per observation.
 
+### On your own GPU, or in Colab
+
+[`notebooks/mistabra_colab.ipynb`](../notebooks/mistabra_colab.ipynb) runs a model with vLLM on Colab's GPU and the testbed beside it, without a
+provider. On a machine with an NVIDIA GPU and vLLM (0.19 or later):
+
+```bash
+python -m testbed.local_model serve                 # Qwen 3.5 27B in the build that fits: 22 GB of GPU memory or more
+python -m testbed.local_model env >> .env           # points Mistabra at it
+python -m testbed.local_model check                 # real questions, and the time per call
+```
+
 | Id | What it measures | Cases |
 | --- | --- | --- |
 | A1 | score lands in labelled bands; positives above hard negatives | a labelled set of 31 episodes, authored scenarios |
@@ -39,6 +50,7 @@ mistabra/             the library
     scoring.py        score formula, noisy-OR standing
     settings.py       provider, models, thresholds, limits
     llm/              model access (PydanticAI), cache, call log, prompts, offline fake model
+  ontology/           the new foundation, beside the engine (docs/ontology.md): no model calls yet
   casebook.py         the layer above: keeps a case, look-back, analyst decisions, export, SQLite
 examples/             cold_store.py, the quickstart
 testbed/              scenarios, adapters for case files, runner, metrics, reports
