@@ -53,7 +53,10 @@ class Runner:
         self.core, self.log, self.failed = core, log, []
 
     def map(self, one, items: list) -> list:
+        done, last = 0, time.time()
+
         def safe(x):
+            nonlocal done, last
             try:
                 return one(x)
             except (LLMAuthError, LLMBudgetError):
@@ -61,6 +64,11 @@ class Runner:
             except LLMError as e:
                 self.failed.append(str(e)[:200])
                 return None
+            finally:
+                done += 1
+                if time.time() - last > 60:
+                    last = time.time()
+                    self.log(f"    {done} of {len(items)} questions, {len(self.failed)} failed so far")
         with ThreadPoolExecutor(self.core.settings.concurrency) as ex:
             return list(ex.map(safe, items))
 

@@ -203,8 +203,9 @@ def serve(b: Build, *, thinking: bool = False, vllm: str = "vllm", log: Path = P
     return p, b
 
 
-def check(n: int = 16, say=print) -> dict:
-    """Ask the model `n` real questions (first filter and full assessment) from the testbed, as many at once as it serves."""
+def check(n: int = 16, say=print, limit: float = 180) -> dict:
+    """Ask the model real questions (three calls for each of `n` observations of the testbed), as many at once as it serves. After `limit`
+    seconds no new observation is started: enough to know the speed."""
     from concurrent.futures import ThreadPoolExecutor
 
     from mistabra.core import Core, Settings, TrajectoryInput
@@ -215,14 +216,23 @@ def check(n: int = 16, say=print) -> dict:
     if core.provider.name == "fake":
         raise SystemExit("No model is configured: set the MISTABRA_* variables first (see `environment`).")
     failed: list[str] = []
+    done, last = 0, time.time()
 
     def one(item):
+        nonlocal done, last
+        if time.time() - t0 > limit:
+            return
         sc, step = item
         try:
             core.assess(sc.mission, sc.operational, TrajectoryInput(episode=step.episode, risk=sc.mission.active_risks[0].id))
         except LLMError as e:
             failed.append(str(e)[:200])
+        done += 1
+        if time.time() - last > 20:
+            last = time.time()
+            say(f"  {done} observations done, {core.gw.stats['calls']} calls ({last - t0:.0f} s)")
     t0 = time.time()
+    say(f"asking about up to {n} observations; no new one starts after {limit:.0f} s")
     with ThreadPoolExecutor(core.settings.concurrency) as ex:
         list(ex.map(one, sample(n, seed=1)))
     dt, calls = time.time() - t0, core.gw.stats["calls"]
@@ -232,7 +242,7 @@ def check(n: int = 16, say=print) -> dict:
     for f in failed[:3]:
         say("  " + f)
     if calls:
-        say(f"at this speed, 500 calls take about {500 * dt / calls / 60:.0f} minutes")
+        say(f"at this speed, 115 calls (the support check) take about {115 * dt / calls / 60:.0f} minutes, 500 calls about {500 * dt / calls / 60:.0f}")
     return out
 
 

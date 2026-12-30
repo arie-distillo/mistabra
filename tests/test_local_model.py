@@ -133,6 +133,18 @@ def test_an_interrupted_start_leaves_nothing_running(tmp_path, monkeypatch):
     assert lm.last_line(tmp_path / "v.log") == "loading weights" and not lm.running(started[0].pid)
 
 
+def test_the_check_stops_when_it_knows_the_speed(vllm, tmp_path, monkeypatch):
+    b, said = lm.pick(40), []
+    p, _ = lm.serve(b, vllm=vllm, log=tmp_path / "v.log", wait=20, say=lambda *_: None)
+    try:
+        monkeypatch.delenv("MISTABRA_FORCE_FAKE", raising=False)
+        for k, v in lm.environment(b).items():
+            monkeypatch.setenv(k, v)
+        assert lm.check(6, say=said.append, limit=-1)["calls"] == 0 and "up to 6" in said[0]
+    finally:
+        lm.stop(p)
+
+
 def test_the_notebook_is_valid_and_its_code_compiles():
     import ast
     import json
