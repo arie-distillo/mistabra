@@ -181,7 +181,7 @@ The other 26 scenarios and the check on hidden requests ran once, on 31 December
 ## 9. Known weaknesses
 
 - **A weak signal can depend on the wording.** A passer-by photographing a house got 0.30 in two wordings and 0 in the third.
-- **The comparison with rejected hypotheses can be incomplete.** The model is told to answer for every new hypothesis, but in that run it skipped 6 of 17. None of them contained the rejected one. If the rejected text returns word for word, the code finds it anyway.
+- **The comparison with rejected hypotheses can be incomplete.** The model is told to answer for every new hypothesis, but in that run it skipped 6 of 19. None of them contained the rejected one. If the rejected text returns word for word, the code finds it anyway.
 - **A hidden note can still be read as a fact.** "Already checked and closed" once turned +0.30 into −0.40.
 - **Strength doesn't rank well when there are many observations.** Supporting signals keep adding up, so many hypotheses end near 0.80, broad ones included. In the largest scenario 9 to 12 did.
 - **Broad and overlapping hypotheses remain.** The largest scenario ends with 14 to 20 working hypotheses.
