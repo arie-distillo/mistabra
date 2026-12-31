@@ -8,11 +8,15 @@ not of the layer under test; its prompt is versioned and its answers are cached 
 """
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import Field
 
 from mistabra.core.llm.prompts import Out, Prompt
+
+
+_STOP = set("the a an of to in on at by for and or is was were be been because due with from that this its their it as".split())
 
 
 class Grade(Out):
@@ -37,7 +41,11 @@ GRADE = Prompt("grade.same_hypothesis", "2",
 
 
 def lexical(threshold: float = 0.2):
-    from .metrics import jaccard
+    kept = lambda s: {w for w in re.findall(r"[a-z]+", s.lower()) if len(w) > 2 and w not in _STOP}
+
+    def jaccard(a, b):
+        x, y = kept(a), kept(b)
+        return len(x & y) / len(x | y) if x | y else 0.0
 
     def grade(expected: list[str], claims: list[str], decoy: str | None = None) -> list[str]:
         return ["same" if max((jaccard(c, e) for e in expected), default=0) >= threshold else "different" for c in claims]

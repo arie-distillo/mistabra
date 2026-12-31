@@ -2,12 +2,8 @@ id: analyst_hunches
 title: Analyst input patterns — the analyst's intuitions (Lambda) and the reasoning Mistabra writes for them
 kind: analyst
 note: >
-  Patterns 2, 3, 5, 7 and 8 against the Community Safety mission. Lambda is the analyst's intuition (spec §3.4, v0.5):
-  an episode connected to a hypothesis without a reason carries a Lambda signal, and the analyst's hypotheses given without a reason are
-  Lambda hypotheses; what Mistabra raises itself carries its reasoning and is never Lambda. Checks that given elements
-  are kept, that a link the analyst senses but does not state is articulated, that "this matters, I don't know why"
-  produces a new hypothesis of Mistabra's when nothing stored fits and a match when something does, that a reason
-  makes the same input not Lambda, and that a rejected hypothesis is not proposed again.
+  What the analyst raises without a reason is an intuition: it is marked Lambda, and Mistabra works out its reasoning. What Mistabra raises
+  itself is never Lambda. A rejected hypothesis does not come back.
 mission:
   version: cs-hunches-1
   documents:
@@ -22,78 +18,61 @@ mission:
       text: Hateful radicals attack members of Community X, their homes, or community institutions.
     - id: fraud
       text: The Trust's renovation tender is captured by a single bidder through front companies.
-operational:
-  hypotheses:
-    - {id: H_centre, risk_id: attack, claim: "The Community Centre is a target of hostile preparation", author: analyst, status: open}
-    - {id: H_elm, risk_id: attack, claim: "Homes on Elm Street are a target of hostile preparation", author: analyst, status: open}
-    - {id: H_rejected, risk_id: attack, claim: "The Place of Worship is a target of hostile preparation", author: analyst, status: rejected}
+given:
+  - {id: H_centre, risk_id: attack, claim: "The Community Centre is a target of hostile preparation", author: analyst, status: open}
+  - {id: H_elm, risk_id: attack, claim: "Homes on Elm Street are a target of hostile preparation", author: analyst, status: open}
+  - {id: H_rejected, risk_id: attack, claim: "The Place of Worship is a target of hostile preparation", author: analyst, status: rejected}
 steps:
   - label: doors
-    note: pattern 3 — the analyst senses the link to H_centre without stating it
+    note: '"this matters for H_centre, I can''t say why"'
     episode:
       text: A volunteer at the Community Centre reports that an unknown visitor asked which side doors stay unlocked during events.
       source: Field reports
       credibility: 0.8
       occurred: "2026-08-10T17:00:00Z"
     hypothesis: H_centre
-    expect: {lambda_signal: true, hypothesis_origin: given, band: strong}
+    expect: {lambda: true, at_least: 0.3}
   - label: bidders
-    note: pattern 2 — "this matters, I don't know what it means"; nothing stored fits
+    note: '"this matters, I can''t say what it means"; none of the hypotheses fits'
     episode:
       text: Two of the five bids for the Community Centre renovation list the same three directors and the same registered office.
       source: tender records
       credibility: 0.9
       occurred: "2026-09-02T10:00:00Z"
-    signal: "The same three directors appear on two supposedly independent bidders."
-    expect: {lambda_signal: false, lambda_hypothesis: false, hypothesis_origin: articulated}
+    matters_to: fraud
+    expect: {raises: fraud}
   - label: elm_again
-    note: pattern 2 — analyst's signal, and a stored hypothesis fits it
+    note: one of the analyst's hypotheses fits it, and nobody says so
     episode:
       text: A man with a long-lens camera photographed the doors and windows of two houses on Elm Street from a parked car.
       source: Field reports
       credibility: 0.8
       occurred: "2026-08-11T21:30:00Z"
-    signal: "Night photography of members' homes on Elm Street from a car."
-    expect: {lambda_signal: false, lambda_hypothesis: true, matches: H_elm}
+    expect: {supports: H_elm, at_least: 0.3}
   - label: full
-    note: pattern 8 — the analyst's full trajectory; nothing is completed
+    note: a link without a reason
     episode:
       text: Karl Brandt posted that the harvest festival would be a good day for the community to learn a lesson.
       source: Social media monitoring
       credibility: 0.5
       occurred: "2026-08-12T22:00:00Z"
-    signal:
-      content: {actor: Karl Brandt, behaviour: veiled threat naming the festival, target: Community Centre, modifiers: [explicit_intent]}
     hypothesis: H_centre
-    risk: attack
-    expect: {lambda_signal: true, lambda_hypothesis: true, hypothesis_origin: given}
+    expect: {lambda: true, at_least: 0.3}
   - label: full_reasoned
-    note: pattern 8 with the analyst's reason — the same chain, explained, is not an intuition
+    note: the same with a reason is not an intuition
     episode:
       text: Karl Brandt shared a photo of the Community Centre's side entrance with the caption "open house soon".
       source: Social media monitoring
       credibility: 0.5
       occurred: "2026-08-13T08:00:00Z"
-    signal:
-      content: {actor: Karl Brandt, behaviour: posts an entrance of the centre with a veiled threat, target: Community Centre}
     hypothesis: H_centre
-    risk: attack
     reason: He named the festival as a target a day earlier; this is the entrance used on festival days.
-    expect: {lambda_signal: false, hypothesis_origin: given}
-  - label: inconsistent
-    note: pattern 7 — a stored hypothesis given under another risk
-    episode:
-      text: A delivery van was parked on Elm Street for ten minutes.
-      source: Field reports
-      credibility: 0.8
-    hypothesis: H_elm
-    risk: fraud
-    expect: {inconsistency: true}
+    expect: {lambda: false, at_least: 0.3}
   - label: worship_photo
-    note: pattern 1 — supports a rejected hypothesis; not proposed again under scope given
+    note: it fits a hypothesis that the analyst has rejected
     episode:
       text: Someone repeatedly photographed the entrances of the Place of Worship on Church Lane at night from across the street.
       source: Field reports
       credibility: 0.8
       occurred: "2026-08-13T23:10:00Z"
-    expect: {not_articulated_like: H_rejected}
+    expect: {not_raised_like: H_rejected}

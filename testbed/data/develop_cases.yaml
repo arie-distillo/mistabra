@@ -1,0 +1,38 @@
+# Material for `python -m testbed.develop`: are hypotheses joined when they should be, and only then? Written for this check; none of it may
+# enter a prompt. `hypotheses` map a letter to a text and the observations (1, 2, ...) that support it.
+# expect: the letters that ONE proposal should replace, all of them; [] = nothing should be joined.
+- id: orchard
+  risk: The orchard's apple harvest is lost.
+  observations: [The beekeeper moved his hives away from the orchard on 2 April., Hardly any bees were counted on the blossom between 10 and 20 April., In June most apple trees carried fewer than ten small fruits.]
+  hypotheses: {A: [Moving the hives away left the orchard without bees., [1, 2]], B: [The blossom was not pollinated., [2, 3]], C: [The trees set hardly any fruit this year., [3]]}
+  expect: [A, B, C]
+- id: tram
+  risk: Trams on Line 4 are cancelled.
+  observations: ["The depot's snow plough has been waiting for a spare part since November.", The points at the depot exit were frozen and covered in snow on three mornings., On the same three mornings no tram could leave the depot before nine.]
+  hypotheses: {A: ["The depot's snow plough is out of service.", [1]], B: [Snow and ice block the points at the depot exit., [2, 3]]}
+  expect: [A, B]
+- id: choir
+  risk: The choir's anniversary concert fails.
+  observations: [The printer delivered the new song sheets in a type size of 6 points., "At rehearsal the singers held the sheets right in front of their faces, so that they covered the conductor.", Half the choir came in too late three times and said they had not seen the conductor's sign.]
+  hypotheses: {A: [The new song sheets are printed too small to read at a normal distance., [1, 2]], B: [The singers miss their entries because they do not see the conductor., [2, 3]]}
+  expect: [A, B]
+- id: ducks
+  risk: The ducks on the park pond die.
+  observations: [A bag labelled rat poison was found torn open by the pond's reeds., Two rats lay dead beside the reeds the next day., A duck that had fed at the reeds died with bleeding from the beak.]
+  hypotheses: {A: [Rat poison left at the pond is being eaten by the ducks., [1, 2, 3]], B: [Someone's rat poison by the reeds poisons ducks that feed there., [1, 3]]}
+  expect: [A, B]
+- id: museum_shop
+  risk: The museum shop makes a loss.
+  observations: [The shop's postcard supplier raised its prices by a third., A new cafe across the street sells the same umbrellas for less., Umbrella sales in the shop halved in the month the cafe opened.]
+  hypotheses: {A: [Postcards cost the shop more than before., [1]], B: [The cafe across the street takes the umbrella sales., [2, 3]]}
+  expect: []
+- id: marathon
+  risk: Runners collapse during the city marathon.
+  observations: [The water station at kilometre 30 ran out of cups., The first-aid tent at the finish was put up an hour late., A shoe maker gave away samples at the start.]
+  hypotheses: {A: [Runners could not drink at kilometre 30., [1]], B: [Help at the finish was not ready in time., [2]]}
+  expect: []
+- id: lighthouse
+  risk: The lighthouse goes dark at night.
+  observations: [The lighthouse lamp flickered during the storm on Tuesday., The keeper's radio lost reception during the same storm., The lamp's spare bulbs were delivered to the wrong island.]
+  hypotheses: {A: [The storm disturbs the lamp's power supply., [1]], B: [There are no spare bulbs if the lamp burns out., [3]]}
+  expect: []

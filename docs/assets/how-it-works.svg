@@ -84,7 +84,7 @@
     <g transform="translate(368,478)"><rect x="0" y="10" width="5" height="8" fill="#2F4BD8" opacity=".45"/><rect x="7" y="5" width="5" height="13" fill="#2F4BD8" opacity=".7"/><rect x="14" y="0" width="5" height="18" fill="#2F4BD8"/></g>
     <text x="398" y="494">weak signals add up</text>
     <g transform="translate(368,508)"><rect x="14" y="10" width="5" height="8" fill="#9AA0AE" opacity=".5"/><rect x="7" y="5" width="5" height="13" fill="#9AA0AE" opacity=".75"/><rect x="0" y="0" width="5" height="18" fill="#9AA0AE"/></g>
-    <text x="398" y="524">contradicted hypotheses lose standing</text>
+    <text x="398" y="524">contradicted hypotheses lose strength</text>
     <g transform="translate(368,538)" fill="none" stroke="#2F4BD8" stroke-width="1.8"><path d="M16 9 A7 7 0 1 1 13 3.5"/><path d="M13 0 V4 H17"/></g>
     <text x="398" y="554">new hypotheses re-read old observations</text>
   </g>
@@ -105,7 +105,7 @@
     <text x="852" y="316" fill="#B9601A">about observations</text>
     <path d="M1048 326 H 846" stroke="#F28C38" stroke-width="2.4" stroke-dasharray="2 6" stroke-linecap="round" marker-end="url(#aO)"/>
     <text x="1040" y="372" text-anchor="end" font-weight="600" fill="#2F4BD8">reasoning</text>
-    <text x="1040" y="388" text-anchor="end" fill="#2F4BD8">trajectories, scores, baselines</text>
+    <text x="1040" y="388" text-anchor="end" fill="#2F4BD8">trajectories, strength, baselines</text>
     <path d="M846 398 H 1046" stroke="#2F4BD8" stroke-width="2.4" marker-end="url(#aB)"/>
     <text x="852" y="444" font-weight="600" fill="#1B1F3B">decisions</text>
     <text x="852" y="460" fill="#1B1F3B">confirm or reject, and why</text>

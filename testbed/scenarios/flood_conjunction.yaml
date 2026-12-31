@@ -32,7 +32,6 @@ steps:
       source: weather service
       credibility: 0.9
       occurred: "2026-10-20T08:00:00Z"
-    risk: flood
     expect: {band: weak}
   - label: budget
     episode:
@@ -42,7 +41,6 @@ steps:
       source: council minutes
       credibility: 0.9
       occurred: "2026-10-21T09:00:00Z"
-    risk: flood
     expect: {band: weak, matches: "step:rain"}
 final:
   jointly_strong: {hypothesis: "step:rain", min_standing: 0.4, max_single: 0.5}

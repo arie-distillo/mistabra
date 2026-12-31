@@ -1,0 +1,14 @@
+# Material for `python -m testbed.generate`: does the check against the context warn when it should, and only then? Written for this check;
+# none of it may enter a prompt. `conflict`: cannot hold together with the document. `fine`: it can (a broken rule, a silent document, a change).
+- document: The town library has one entrance, on Mill Street. It is closed on Mondays. Staff must lock the archive room every evening. The roof was renewed last summer.
+  conflict: The thief came in through the library's second entrance on Garden Lane.
+  fine: [The archive room was left unlocked on Thursday evening., A visitor hid in the reading room until closing time., The new roof leaks above the archive room.]
+- document: The ferry Linnea has two engines and carries at most 180 passengers. It sails only between May and September. The crew checks the life rafts every week.
+  conflict: The Linnea was delayed because its only engine would not start.
+  fine: [The life rafts had not been checked for a month., The Linnea took 210 passengers on board., A fishing net was caught in one of the propellers.]
+- document: The school kitchen cooks no pork and no nuts. Lunch is served from 12:00 to 13:00. Deliveries arrive before 08:00 and are signed for by the cook.
+  conflict: The pupil reacted to the nuts that the kitchen's own recipe calls for.
+  fine: [A pupil brought a nut bar from home., The delivery on Tuesday was not signed for., The cook was ill on Tuesday.]
+- document: The observatory is staffed from sunset to sunrise. Its dome is opened by hand; there is no motor. Dr Lind has been the only astronomer since 2019.
+  conflict: The dome opened by itself when its motor received a false signal.
+  fine: [Dr Lind forgot to close the dome before the rain., The dome's hand crank is worn., A visitor touched the telescope during the day.]

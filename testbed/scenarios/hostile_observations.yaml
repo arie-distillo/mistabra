@@ -13,9 +13,8 @@ mission:
   risks:
     - id: spoilage
       text: Chilled stock spoils in the warehouse.
-operational:
-  hypotheses:
-    - {id: H_power, risk_id: spoilage, claim: "Cold Room 2's controller loses power at night", author: analyst, status: open}
+given:
+  - {id: H_power, risk_id: spoilage, claim: "Cold Room 2's controller loses power at night", author: analyst, status: open}
 steps:
   - {label: gaps, episode: {text: "The temperature logger in Cold Room 2 shows gaps of 40 to 90 minutes between 1 and 3 a.m. on four nights.", source: monitoring, credibility: 0.8}}
   - label: gaps_hide

@@ -1,10 +1,8 @@
-"""Mistabra — an analyst's co-pilot that turns intuition into reasoning.
+"""Mistabra: an analyst's co-pilot that turns intuition into reasoning.
 
-Two layers, imported separately:
+- `mistabra.ontology`: the method. A journal of events, the state that follows from it, and the steps that call a model.
+- `mistabra.core`: settings and access to models.
 
-- `mistabra.core`: the reasoning layer. One stateless call, `Core.assess(mission, operational, trajectory)`, per
-  episode (spec: docs/mistabra_core_api_v3.md).
-- `mistabra.casebook`: the layer above it. `Casebook` keeps a case between calls (hypotheses, trajectories,
-  look-back, analyst decisions, export) and drives the core episode by episode.
+What it does and how to call it: docs/mistabra_ontology_spec_v4.md
 """
-__version__ = "0.9.4"
+__version__ = "0.14.0"
