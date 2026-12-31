@@ -5,4 +5,4 @@
 
 What it does and how to call it: docs/mistabra_ontology_spec_v4.md
 """
-__version__ = "0.14.0.dev17"
+__version__ = "0.14.0"

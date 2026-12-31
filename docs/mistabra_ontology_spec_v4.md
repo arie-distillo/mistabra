@@ -1,6 +1,6 @@
 # Mistabra specification
 
-Version 4 · 31 December 2026 · `mistabra.ontology`, version 0.14
+Version 4 · 31 December 2026 · `mistabra.ontology`, version 0.14.0
 
 This document says what Mistabra does and how to call it. The reasons for the design are in [ontology.md](ontology.md). Version 0.x is a research preview.
 
@@ -144,7 +144,7 @@ Record them in the journal with `thresholds_set`, so that playback shows an earl
 
 ## 8. Measured
 
-Fourteen synthetic scenarios with Qwen 3.5 27B through OpenRouter, on 30 December 2026. Three independent runs of version 0.14.0.dev13. The checks were set in advance. Later versions up to 0.14.0.dev17 give the same results on the recorded answers of all three runs; `python -m testbed.run --live --set first` repeats them.
+Fourteen synthetic scenarios with Qwen 3.5 27B through OpenRouter, on 30 December 2026. Three independent runs of version 0.14.0.dev13. The checks were set in advance. Later versions up to 0.14.0 give the same results on the recorded answers of all three runs; `python -m testbed.run --live --set first` repeats them.
 
 | Check | Run 1, 2, 3 | |
 |---|---|---|
