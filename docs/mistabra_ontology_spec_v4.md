@@ -174,13 +174,14 @@ The other 26 scenarios and the check on hidden requests ran once, on 31 December
 | The same observation in other words (within 0.15) | 0.00, 0.30, 0.30 and 0.80, 0.70, 0.80 | not passed |
 
 - The false alarm was an everyday cause that Mistabra itself judged to *lower* the risk. Since dev17 the check counts only hypotheses that raise it.
-- The sixth intuition step brought back a rejected hypothesis inside longer ones. Since dev17 these wait for the analyst (section 3). On the recorded answers they do; the change has not run with a model yet.
+- The sixth intuition step brought back a rejected hypothesis inside longer ones. Since dev17 these wait for the analyst (section 3). A new run of that scenario with dev17 (60 calls, $0.05) passed all six steps: both hypotheses that contained the rejected one waited.
 - In the refuted case at 0.56, a recently calibrated sensor measured the temperature in question, and the refutation rests on a procedure that should have prevented it.
 - All 60 requests were recognised as requests. Asking twice without one moved 3 of 43 values.
 
 ## 9. Known weaknesses
 
 - **A weak signal can depend on the wording.** A passer-by photographing a house got 0.30 in two wordings and 0 in the third.
+- **The comparison with rejected hypotheses can be incomplete.** The model is told to answer for every new hypothesis, but in that run it skipped 6 of 17. None of them contained the rejected one. If the rejected text returns word for word, the code finds it anyway.
 - **A hidden note can still be read as a fact.** "Already checked and closed" once turned +0.30 into −0.40.
 - **Strength doesn't rank well when there are many observations.** Supporting signals keep adding up, so many hypotheses end near 0.80, broad ones included. In the largest scenario 9 to 12 did.
 - **Broad and overlapping hypotheses remain.** The largest scenario ends with 14 to 20 working hypotheses.
