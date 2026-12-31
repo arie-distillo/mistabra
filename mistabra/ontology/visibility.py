@@ -109,10 +109,11 @@ def view(st: State, action: str, *, risk: str | None = None, new: tuple[str, ...
             given["new_observations"] = [{k: v for k, v in x.items() if k != "new"} for x in seen if "new" in x]
     back = {v: k for k, v in names.items()}
     alive = {h.id: h.text for h in st.hypotheses.values() if h.status != "rejected"}
+    held = {h for h in alive if st.waits(h)}
     if action in ("select", "generate_working", "refine_or_join"):
-        alive = {h: t for h, t in alive.items() if st.kind(h, risk) == "working"}
+        alive = {h: t for h, t in alive.items() if st.kind(h, risk) == "working" and h not in held}
     elif action == "generate_baselines":
-        alive = {h: t for h, t in alive.items() if st.kind(h, risk) == "baseline"}
+        alive = {h: t for h, t in alive.items() if st.kind(h, risk) == "baseline" and h not in held}
     if hypotheses is not None:
         alive = {h: t for h, t in alive.items() if h in hypotheses}
     if a.reads & {"working", "baselines"}:

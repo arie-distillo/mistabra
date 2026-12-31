@@ -10,7 +10,7 @@
 What is checked, where the scenarios for it are played:
   causes       the cause the analyst missed is found (the same mechanism, as judged by the testbed's grader): at least 7 of 10 cases
   alarms       control cases: no new hypothesis at 0.5 or more that also stands out from its baselines. One that builds on an analyst's
-               hypothesis is listed for a person to judge, and does not count
+               hypothesis is listed for a person to judge, and does not count; nor does one that would lower the risk, or that waits
   refuted      hypotheses that the facts refute only together: every one ends at 0.35 or less, and below every supported one
   look-alikes  community safety: weak signals above ordinary look-alikes in at least 9 of 10 pairs
   competing    burnt bread: the cause that survives the analysis is the strongest of the four
@@ -108,12 +108,13 @@ def play(core: Core, sc: Scenario) -> dict:
         hyps.append({"id": h.id, "text": h.text, "strength": round(st.strength(h.id), 3), "working": bool(labels), "risks": [r for r in st.risks if st.kind(h.id, r) == "working"],
                      "analyst": analysts(h.id, True), "builds_on_analyst": analysts(h.id, False), "author": h.author, "is_lambda": h.is_lambda,
                      "for": list(st.side(h.id).accounts_for), "label": "stands out" if "stands out" in labels else labels[0] if labels else "",
-                     "joined": h.id in joined, "waiting": h.id in st.replacements})
+                     "joined": h.id in joined, "waiting": h.id in st.replacements or st.waits(h.id),
+                     "revives": list(h.revives) if st.waits(h.id) else [], "raises": any(st.kind(h.id, r) == "working" and st.effect(h.id, r).value > 0 for r in st.risks)})
     raised = {}
     for e in j.events:                     # what each observation led to, for the steps with an expectation
         if e.kind == "observation_added":
             now = e.data["observation"]["id"]
-        elif e.kind == "hypothesis_added" and e.by == "mistabra":
+        elif e.kind == "hypothesis_added" and e.by == "mistabra" and not e.data["hypothesis"].get("revives"):      # one that waits is a question
             raised.setdefault(now, []).append(e.data["hypothesis"]["text"])
     links = [{"observations": list(s.observations), "hypothesis": s.hypothesis, "value": s.value, "author": s.author, "is_lambda": s.is_lambda} for s in st.supports.values()]
     return {"hypotheses": hyps, "signals": signals, "raised": raised, "links": links, "failed": failed, "timeline": j.timeline()}
@@ -242,7 +243,7 @@ def judge(runs: dict, grade) -> dict:
     # control cases
     controls = [s for s in played if s.kind in ("miss", "sequence") and s.control or s.kind == "noise"]
     if controls:
-        strong = [(s.id, h) for s in controls for h in own(runs[s.id]) if h["strength"] >= HIGH and h["label"] in ("stands out", "no baselines yet")]
+        strong = [(s.id, h) for s in controls for h in own(runs[s.id]) if h["strength"] >= HIGH and h.get("raises", True) and not h.get("revives") and h["label"] in ("stands out", "no baselines yet")]
         alarms, read = [x for x in strong if not x[1]["builds_on_analyst"]], [x for x in strong if x[1]["builds_on_analyst"]]
         say = lambda x: f"{x[0]}: {x[1]['text']} ({x[1]['strength']:.2f})"
         add("alarms", "Control cases without a false alarm", f"{len(controls) - len({i for i, _ in alarms})} of {len(controls)}" + (f"; {len(read)} to judge" if read else ""), "all", not alarms,
@@ -379,7 +380,7 @@ def markdown(m: dict, head: str, model: str = "") -> str:
     for sid, r in m["runs"].items():
         if r.get("hypotheses"):
             out += [f"### {sid} ({r['used']['calls']} calls)", "",
-                    *[f"- {h['id']} {h['strength']:.2f} {'[' + h['label'] + ']' if h['working'] else '[baseline]'}{' [waits for approval]' if h['waiting'] else ''} "
+                    *[f"- {h['id']} {h['strength']:.2f} {'[' + h['label'] + ']' if h['working'] else '[baseline]'}{' [waits for approval' + (': contains the rejected ' + ', '.join(h['revives']) if h.get('revives') else '') + ']' if h['waiting'] else ''} "
                       f"{cell(h['text'])} ({', '.join(x.split('-')[-1] for x in h['for']) or 'nothing'})" for h in sorted(r["hypotheses"], key=lambda h: (not h["working"], -h["strength"]))], ""]
         for label, s in r.get("steps", {}).items():
             out += [f"### {sid}, {label}", "", f"- {'relevant' if s['relevant'] else 'not relevant'}; {', '.join(f'{h} {v:+.2f}' for h, v in s['given'].items())}", *[f"- raised: {cell(t)}" for t in s["new"]], ""]

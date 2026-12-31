@@ -96,8 +96,14 @@ class State:
             return "unlinked"
         return "baseline" if x.value == 0 or abs(x.value) < self.thresholds.baseline_band else "working"
 
+    def waits(self, h: str) -> bool:
+        """It contains a hypothesis that a person rejected, and no person has let it in. It is assessed, so that they can judge it by what
+        speaks for it, but takes no part in anything else: it is in no trajectory, and nothing is built on it."""
+        x = self.hypotheses[h]
+        return x.status == "proposed" and not x.let_in and any(o in self.hypotheses and self.hypotheses[o].status == "rejected" for o in x.revives)
+
     def of_kind(self, risk: str, kind: str) -> list[str]:
-        return [h.id for h in self.hypotheses.values() if h.status != "rejected" and self.kind(h.id, risk) == kind]
+        return [h.id for h in self.hypotheses.values() if h.status != "rejected" and self.kind(h.id, risk) == kind and not self.waits(h.id)]
 
     def trajectories(self, risk: str) -> list[Trajectory]:
         return [Trajectory(s, self.hypotheses[h], self.effect(h, risk)) for h in self.of_kind(risk, "working")

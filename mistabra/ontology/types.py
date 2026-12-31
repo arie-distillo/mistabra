@@ -56,6 +56,8 @@ class Hypothesis(Frozen):
     reason: str | None = None              # the analyst's reason, if they gave one
     is_lambda: bool = False                # an analyst's intuition; the mark stays when reasoning is added later
     independent: bool = False              # generated (also) without sight of the working hypotheses
+    revives: tuple[str, ...] = ()          # rejected hypotheses that this one contains: it waits until a person lets it in
+    let_in: bool = False                   # a person did
     status: Status = "proposed"
 
 

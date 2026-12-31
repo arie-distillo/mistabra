@@ -129,8 +129,8 @@ def test_intuitions():
 
 
 def test_what_is_not_a_false_alarm():
-    """A baseline does as well, it is the analyst's own made sharper, it has no effect on the risk, it is weak, or a person should judge."""
-    for h in (hyp("x", label="not distinguished"), hyp("x", analyst=True), hyp("x", working=False), hyp("x", 0.4), hyp("x", builds_on_analyst=True)):
+    """A baseline does as well, it is the analyst's own made sharper, it has no effect on the risk, it is weak, it would lower the risk, or a person should judge."""
+    for h in (hyp("x", label="not distinguished"), hyp("x", analyst=True), hyp("x", working=False), hyp("x", 0.4), hyp("x", builds_on_analyst=True), hyp("x", raises=False), hyp("x", revives=["H9"], waiting=True)):
         assert spoil(lambda r: r["miss_ctrl_01"].update(hypotheses=[h])) == []
     r = perfect()
     r["miss_ctrl_01"]["hypotheses"] = [hyp("x", builds_on_analyst=True)]

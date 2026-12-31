@@ -7,7 +7,7 @@ then compared with what it would replace:
 - and only if all the observations that support the old one support it too. A part it does not cover stays;
 - if it covers none, does not affect the risk, or is clearly weaker than what it covers, it is withdrawn;
 - an analyst's hypothesis, or one the analyst confirmed, waits for their approval: `journal.add("replacement_done", by="maya", new=...)`, or
-  "replacement_declined".
+  "replacement_declined". So does a proposal that contains a hypothesis they rejected.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from pydantic import Field
 
 from ..core.llm.fake import register_fake
 from ..core.llm.prompts import MATERIAL, Out, Prompt
-from .generate import ABOUT_ITSELF, ONE_CAUSE, Draft, _plain, compare, repeats
+from .generate import ABOUT_ITSELF, ONE_CAUSE, Draft, _plain, compare, repeats, revived
 from .journal import MISTABRA, Journal
 from .state import State
 from .visibility import view
@@ -120,7 +120,7 @@ def settle(j: Journal, new: str, risk: str, *, fresh: bool) -> str:
     if reason:
         j.add("replacement_withdrawn", by=MISTABRA, new=new, drop=fresh and not st.needs_approval(new), why=reason)
         return "withdrawn"
-    if any(st.needs_approval(o) for o in covered):
+    if st.waits(new) or any(st.needs_approval(o) for o in covered):
         return "waiting"
     j.add("replacement_done", by=MISTABRA, new=new, why="every observation that supports what it replaces supports it too")
     return "replaced"
@@ -141,9 +141,11 @@ def develop(j: Journal, gw, risk: str, *, recorder=None) -> dict[str, str]:
         old = tuple(o for o in old if said.get((0, o), (False, False))[0])         # only what the new one says as well
         if not old:
             continue
+        agreed = {x for o in old for x in j.state.hypotheses[o].revives}           # a person let an old one in with it: they need not say so twice
+        back = tuple(x for x in revived(st, said, 0, p.text) if x not in agreed)
         if twin is None:
             h, fresh = new_id(j.state), True
-            j.add("hypothesis_added", by=MISTABRA, why=p.why, hypothesis={"id": h, "text": p.text})
+            j.add("hypothesis_added", by=MISTABRA, why=p.why, hypothesis={"id": h, "text": p.text, "revives": back})
         else:                              # an entry that exists already says it: it may take the place of the others
             h, fresh = twin, False
             old = tuple(o for o in old if o != h)

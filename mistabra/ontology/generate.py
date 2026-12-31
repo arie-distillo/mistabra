@@ -150,6 +150,7 @@ class Draft:
     text: str
     why: str                               # goes into the journal with the hypothesis
     independent: bool                      # written without sight of the working hypotheses
+    revives: tuple[str, ...] = ()          # rejected hypotheses of which it says all that matters, and more
 
 
 @dataclass(frozen=True)
@@ -189,7 +190,9 @@ ABOUT_ITSELF = re.compile(r"\bhypothes[ie]s\b", re.I)        # 'No new hypothesi
 
 def compare(gw, st: State, drafts: list[Draft], required: tuple[str, ...] = (), *, recorder=None) -> dict[tuple[int, str | int], tuple[bool, bool]]:
     """How the drafts relate to the existing hypotheses and to each other: {(draft, hypothesis or other draft): (the first says all that
-    matters in the second, and the other way round)}. A pair that is not there has nothing in common."""
+    matters in the second, and the other way round)}. A pair that is not there has nothing in common. The answer always covers what a person
+    rejected: that it comes back inside a longer draft must not depend on whether the model happens to mention it."""
+    required = tuple(dict.fromkeys((*required, *(h.id for h in st.hypotheses.values() if h.status == "rejected"))))
     ids = {f"h{n}": h.id for n, h in enumerate(sorted(st.hypotheses.values(), key=lambda h: _plain(h.text)), 1)}
     back = {h: k for k, h in ids.items()}
     out = gw.call(COMPARE.id, {"new": [{"id": f"n{k}", "text": d.text} for k, d in enumerate(drafts, 1)],
@@ -207,6 +210,12 @@ def compare(gw, st: State, drafts: list[Draft], required: tuple[str, ...] = (), 
     return found
 
 
+def revived(st: State, found: dict[tuple[int, str | int], tuple[bool, bool]], draft: int, text: str) -> tuple[str, ...]:
+    """The rejected hypotheses that a draft contains: if they are wrong, so is the draft. Found by the comparison, or word for word."""
+    return tuple(sorted(h.id for h in st.hypotheses.values() if h.status == "rejected"
+                        and (found.get((draft, h.id), (False, False))[0] or f" {_plain(h.text)} " in f" {_plain(text)} ")))
+
+
 def repeats(st: State, d: Draft, h: str) -> bool:
     """May a draft count as a repeat of this hypothesis at all? Not if the working step wrote the draft and the baseline step wrote the
     hypothesis, and that has no effect on any risk: then the two differ in the one thing that matters, how it ends."""
@@ -216,7 +225,7 @@ def repeats(st: State, d: Draft, h: str) -> bool:
 
 def without_repeats(gw, st: State, drafts: tuple[Draft, ...], *, recorder=None) -> tuple[tuple[Draft, ...], tuple[Again, ...]]:
     """The drafts that say something new, and those that repeat an existing hypothesis: each says everything the other says. A rejected one
-    counts as existing: it does not come back. If the two steps wrote the same thing, one draft is left, and it counts as reached
+    counts as existing: it does not come back. A draft that contains a rejected one and says more is marked with it. If the two steps wrote the same thing, one draft is left, and it counts as reached
     independently."""
     kept: list[Draft] = []
     again: list[Again] = []
@@ -233,7 +242,9 @@ def without_repeats(gw, st: State, drafts: tuple[Draft, ...], *, recorder=None) 
             kept.append(d)
     if not kept or len(kept) + len(st.hypotheses) < 2:
         return tuple(kept), tuple(again)
-    same = [k for k, v in compare(gw, st, kept, recorder=recorder).items() if v == (True, True)]
+    found = compare(gw, st, kept, recorder=recorder)
+    kept = [replace(d, revives=revived(st, found, k, d.text)) for k, d in enumerate(kept)]
+    same = [k for k, v in found.items() if v == (True, True)]
     gone: set[int] = set()
     for a, h in same:                      # first what repeats an existing hypothesis, then what repeats another draft
         if isinstance(h, str) and a not in gone and repeats(st, kept[a], h):
@@ -242,6 +253,7 @@ def without_repeats(gw, st: State, drafts: tuple[Draft, ...], *, recorder=None) 
     for a, b in same:
         if isinstance(b, int) and not {a, b} & gone:
             keep, drop = min(a, b), max(a, b)
-            kept[keep] = replace(kept[keep], independent=kept[keep].independent or kept[drop].independent)
+            kept[keep] = replace(kept[keep], independent=kept[keep].independent or kept[drop].independent,
+                                 revives=tuple(sorted({*kept[keep].revives, *kept[drop].revives})))
             gone.add(drop)
     return tuple(d for k, d in enumerate(kept) if k not in gone), tuple(again)

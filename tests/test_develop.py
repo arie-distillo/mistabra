@@ -214,3 +214,87 @@ def test_the_check_passes_a_perfect_model_and_fails_a_spoiled_one():
     assert all(m["gates"].values()) and not m["failed"] and m["calls"] <= 55 and "as expected" in check.markdown(m, "x")
     for spoiled, gate in (({"join": False}, "joined"), ({"everything": True}, "apart"), ({"find": False}, "found_again"), ({"lax": True}, "compared")):
         assert [k for k, v in check.measure(scripted(**spoiled))["gates"].items() if not v] == [gate]
+
+
+# ---------------------------------------------------------------- what a person rejected does not come back inside something longer
+def rejected(j, h="R", text="the caretaker floods the hall"):
+    add(j, h, text, leads={"floods": 0.9})
+    j.add("reviewed", by="maya", what="hypothesis", key=(h,), status="rejected")
+    return j
+
+
+LONGER = "the caretaker floods the hall to hide a theft"
+
+
+def test_what_contains_a_rejected_hypothesis_waits_and_nothing_is_built_on_it():
+    j, seen = rejected(journal()), []
+    c = model(seen=seen, triage=judge(True), working=working("a man lets water into the hall to hide a theft"))
+    (h,) = observe(j, c.gw, obs(1))
+    st = j.state
+    assert st.hypotheses[h].revives == ("R",) and st.waits(h) and st.strength(h) > 0, "it is assessed, so that the analyst can judge it"
+    assert h not in st.of_kind("floods", "working") and not st.trajectories("floods") and not candidates(st, "floods")
+    assert any("it waits, because it contains the rejected “the caretaker floods the hall”" in x["what"] for x in j.timeline())
+    seen.clear()
+    observe(j, model(seen=seen, triage=judge(True), same=lambda d: {"pairs": []}).gw, obs(2))
+    shown = {t: d for t, d in seen}
+    assert not shown["working"]["hypotheses"] and not shown["triage"]["hypotheses"]
+    assert "O2" in j.state.side(h).accounts_for, "what speaks for it stays up to date"
+
+
+def test_only_a_person_lets_it_in():
+    def held():
+        j = rejected(journal())
+        j.add("hypothesis_added", hypothesis={"id": "M1", "text": LONGER, "revives": ["R"]})
+        j.add("leads_to_set", leads_to={"hypothesis": "M1", "risk": "floods", "value": 0.9, "reasoning": "because"})
+        return j
+    with pytest.raises(NotAllowed, match="only a person"):
+        held().add("hypothesis_let_in", hypothesis="M1")
+    for kind, data in (("hypothesis_let_in", {"hypothesis": "M1"}), ("reviewed", {"what": "hypothesis", "key": ["M1"], "status": "confirmed"}),
+                       ("reviewed", {"what": "hypothesis", "key": ["R"], "status": "proposed"}), ("hypothesis_reworded", {"hypothesis": "M1", "text": "something else"})):
+        j = held()
+        assert j.state.waits("M1")
+        j.add(kind, by="maya", **data)
+        assert not j.state.waits("M1") and j.at(len(j.events)) == j.state, kind
+    j = held()
+    j.add("hypothesis_let_in", by="maya", hypothesis="M1")
+    assert j.state.of_kind("floods", "working") == ["M1"]
+    with pytest.raises(NotAllowed, match="does not wait"):
+        j.add("hypothesis_let_in", by="maya", hypothesis="M1")
+    with pytest.raises(NotAllowed, match="only a rejected"):
+        j.add("hypothesis_added", hypothesis={"id": "M2", "text": "x and more", "revives": ["M1"]})
+    j.add("hypothesis_added", by="maya", hypothesis={"id": "H9", "text": LONGER + " again", "revives": ["R"]})
+    assert not j.state.waits("H9"), "a person's own hypothesis never waits"
+
+
+def test_a_joined_hypothesis_that_contains_a_rejected_one_waits_too():
+    j = rejected(two())
+    text = "the caretaker floods the hall and the pump runs all night"
+    ((h, what),) = develop(j, model([(text, JOIN[1])]).gw, "floods").items()
+    assert what == "waiting" and j.state.waits(h) and len(j.state.replacements) == 1 and {"A", "B"} <= set(j.state.hypotheses)
+    with pytest.raises(NotAllowed, match="must let it in"):
+        j.add("replacement_done", new=h)
+    j.add("replacement_done", by="maya", new=h)
+    assert not j.state.waits(h) and set(j.state.hypotheses) == {"R", h}
+
+
+def test_what_a_person_let_in_can_be_refined_without_asking_again():
+    j = rejected(two())
+    j.add("hypothesis_added", hypothesis={"id": "M1", "text": LONGER, "revives": ["R"]})
+    j.add("leads_to_set", leads_to={"hypothesis": "M1", "risk": "floods", "value": 0.9, "reasoning": "because"})
+    for n in (1, 2, 3):
+        j.add("support_set", support={"observations": [f"O{n}"], "hypothesis": "M1", "value": 0.6, "reasoning": "because"})
+    j.add("hypothesis_let_in", by="maya", hypothesis="M1")
+    out = develop(j, model([("the caretaker floods the hall at night to hide a theft of chairs", [LONGER])]).gw, "floods")
+    assert list(out.values()) == ["replaced"]
+
+
+def test_a_rejected_hypothesis_is_always_asked_about_and_found_word_for_word():
+    from mistabra.ontology.generate import Draft, without_repeats
+    j, asked = rejected(journal()), []
+
+    def silent(d):
+        asked.append(d["required"])
+        return {"pairs": []}
+    ds = tuple(Draft(t, "y", False) for t in (LONGER, "the drain is blocked"))
+    kept, _ = without_repeats(core(same=silent).gw, j.state, ds)
+    assert [d.revives for d in kept] == [("R",), ()] and len(asked[0]) == 1

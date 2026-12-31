@@ -38,7 +38,7 @@ Every relationship also carries its reasoning, its author and a status: proposed
 4. **Compare across all observations.** A baseline never lowers the strength of a hypothesis. The two are shown side by side, compared by how many observations each one accounts for, and how strongly.
 5. **Refining or joining replaces.** The new hypothesis is assessed against every earlier observation. An original is removed only if the new one says all that matters in it (who, what, with what aim, each step; a lost detail such as an exact hour does not matter) and all the observations that supported it also support the new one. A proposal that covers no original, has no effect on the risk, or is clearly weaker than what it covers is withdrawn.
 6. **A baseline that leads to the risk becomes a working hypothesis.** It was generated without seeing the others, so it still challenges them.
-7. **The analyst decides.** Replacing an analyst’s hypothesis needs approval. A confirmation given to the old wording is shown as such and is not carried over.
+7. **The analyst decides.** Replacing an analyst’s hypothesis needs approval. A confirmation given to the old wording is shown as such and is not carried over. A new hypothesis that contains one the analyst rejected waits until they let it in: it is assessed, so that they can judge it, but nothing is built on it.
 8. **Everything is recorded:** who did what, when, on what basis, and what it replaced.
 
 ## 3. Actions

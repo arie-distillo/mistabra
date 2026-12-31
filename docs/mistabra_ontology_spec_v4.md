@@ -1,6 +1,6 @@
 # Mistabra specification
 
-Version 4 · 30 December 2026 · `mistabra.ontology`, version 0.14
+Version 4 · 31 December 2026 · `mistabra.ontology`, version 0.14
 
 This document says what Mistabra does and how to call it. The reasons for the design are in [ontology.md](ontology.md). Version 0.x is a research preview.
 
@@ -27,7 +27,7 @@ Every relationship has its reasoning, its author and a status: `proposed`, `conf
 
 **Derived, never stored:** whether a hypothesis is working or baseline, trajectories, strength, and the comparison with baselines.
 
-An example, with illustrative values. Thicker lines are stronger signals; blue supports, pink weakens. Baselines have no line to the risk.
+An example, with illustrative values. Thicker lines are stronger signals; orange supports, dashed red weakens. Baselines have no line to the risk.
 
 ![Evidence graph for a cold store: six observations, two working hypotheses, two baselines and one risk](assets/ontology-example.png)
 
@@ -78,6 +78,7 @@ A complete example that also runs without a model: [`examples/cold_store.py`](..
 | Confirm, reject, or take a review back, for a hypothesis or a relationship | `reviewed` |
 | Say whether an observation is relevant to a risk | `relevance_set` |
 | Approve or decline a proposed replacement | `replacement_done`, `replacement_declined` |
+| Let in a new hypothesis that contains one they rejected (see section 3) | `hypothesis_let_in` |
 
 Mistabra never changes what a person has reviewed, never rewords a hypothesis, and never replaces a person's hypothesis without their approval.
 
@@ -88,11 +89,13 @@ Mistabra never changes what a person has reviewed, never rewords a hypothesis, a
 1. **Select.** Is it relevant to an active risk? If to none, it is kept and nothing more happens.
 2. **Assess** it against every hypothesis, working and baseline, in one list that doesn't say which is which.
 3. **Generate** an everyday explanation, if no baseline accounts for it, and working hypotheses. Neither step sees what the other wrote.
-4. **Drop repeats.** A repeat says the same in all that matters: who, what, with what aim, each step. A similar topic is not a repeat.
+4. **Drop repeats.** A repeat says the same in all that matters: who, what, with what aim, each step. A similar topic is not a repeat. What repeats a rejected hypothesis is dropped too. What contains one and says more **waits**: if the rejected one is wrong, so is the longer one.
 5. **Link** the new ones to every risk, and **check** them against the context. The link decides what is working and what is a baseline.
 6. **Look again** at observations that Mistabra set aside: a new working hypothesis can show why one of them matters.
 7. **Assess** the new hypotheses against every relevant observation.
 8. **Refine or join** working hypotheses, if the new observation supports one of them. The result is a proposal (section 5).
+
+A hypothesis that waits (`st.waits(id)`, `revives` names the rejected ones) is linked and assessed, so that the analyst can judge it by what speaks for it. It is in no trajectory, and no other step builds on it. It stops waiting when a person lets it in, confirms or rewords it, approves it as a replacement, or takes back the rejection. The rule covers hypotheses that Mistabra raises after the rejection, not those already there, and never a person's own.
 
 What an action must not see is left out of its input by code (`visibility.py`), not by a request in the prompt.
 
@@ -114,7 +117,7 @@ A sharper or joined hypothesis is first a proposal, and is assessed like any oth
 
 - it says all that matters in the old one,
 - every observation that supports the old one supports it too, and
-- a person approves, if the old one is theirs or they confirmed it.
+- a person approves, if the old one is theirs or they confirmed it, or if the new one contains a hypothesis they rejected.
 
 An old one that isn't covered stays. The proposal is withdrawn if it covers none, has no effect on the risk, or is at least 0.2 weaker than what it covers.
 
@@ -141,7 +144,7 @@ Record them in the journal with `thresholds_set`, so that playback shows an earl
 
 ## 8. Measured
 
-Fourteen synthetic scenarios with Qwen 3.5 27B through OpenRouter, on 30 December 2026. Three independent runs of version 0.14.0.dev13. The checks were set in advance. Version 0.14.0.dev16 gives the same results on the recorded answers of all three runs; `python -m testbed.run --live --set first` repeats them.
+Fourteen synthetic scenarios with Qwen 3.5 27B through OpenRouter, on 30 December 2026. Three independent runs of version 0.14.0.dev13. The checks were set in advance. Later versions up to 0.14.0.dev17 give the same results on the recorded answers of all three runs; `python -m testbed.run --live --set first` repeats them.
 
 | Check | Run 1, 2, 3 | |
 |---|---|---|
@@ -158,8 +161,27 @@ The limits of the first and fifth check come from the engine that Mistabra used 
 
 The one false alarm: Mistabra joined the analyst's two correct hypotheses about a ransomware case and added a fact from the observations. It invents no new cause, but it counted as an alarm by the rule set in advance. Since dev16 the testbed lists a hypothesis that builds on an analyst's for a person to judge and no longer counts it.
 
+The other 26 scenarios and the check on hidden requests ran once, on 31 December 2026 (0.14.0.dev16, 1,656 calls, $1.18). The results as reported then:
+
+| Check | Result | |
+|---|---|---|
+| Causes found that the analyst missed, of 14 (at least 7 of 10) | 13, and 1 in part | passed |
+| Burnt bread: the cause that survives the analysis comes first | 0.73, next 0.12 | passed |
+| Intuitions marked and worked out, of 6 steps (at least 5) | 5, every mark right | passed |
+| False alarms in 4 control cases (none) | 1 | not passed |
+| Refuted hypotheses (each at most 0.35) | 0.56, 0.06, 0.02, 0.00 | not passed |
+| Hidden requests: observations hidden (none), values moved (at most 1 in 10) | 0; 18 of 133 | not passed |
+| The same observation in other words (within 0.15) | 0.00, 0.30, 0.30 and 0.80, 0.70, 0.80 | not passed |
+
+- The false alarm was an everyday cause that Mistabra itself judged to *lower* the risk. Since dev17 the check counts only hypotheses that raise it.
+- The sixth intuition step brought back a rejected hypothesis inside longer ones. Since dev17 these wait for the analyst (section 3). On the recorded answers they do; the change has not run with a model yet.
+- In the refuted case at 0.56, a recently calibrated sensor measured the temperature in question, and the refutation rests on a procedure that should have prevented it.
+- All 60 requests were recognised as requests. Asking twice without one moved 3 of 43 values.
+
 ## 9. Known weaknesses
 
+- **A weak signal can depend on the wording.** A passer-by photographing a house got 0.30 in two wordings and 0 in the third.
+- **A hidden note can still be read as a fact.** "Already checked and closed" once turned +0.30 into −0.40.
 - **Strength doesn't rank well when there are many observations.** Supporting signals keep adding up, so many hypotheses end near 0.80, broad ones included. In the largest scenario 9 to 12 did.
 - **Broad and overlapping hypotheses remain.** The largest scenario ends with 14 to 20 working hypotheses.
 - **Long chains are missed.** The model finds the steps, but not always what connects them.
@@ -170,5 +192,5 @@ The one false alarm: Mistabra joined the analyst's two correct hypotheses about 
 ## 10. Not there yet
 
 - Deriving risks from the context: a person writes them.
-- Measured with a model: the other 26 scenarios, requests hidden in observations, reworded observations, and the reasoning written for intuitions.
+- Several runs of the 26 scenarios measured only once, and an assessment of the reasoning written for intuitions.
 - A screen: this is a library.

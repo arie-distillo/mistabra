@@ -146,7 +146,7 @@ def add_drafts(j: Journal, gw, drafts, *, recorder=None) -> tuple[str, ...]:
     ids = []
     for d in kept:
         ids.append(new_id(j.state))
-        j.add("hypothesis_added", by=MISTABRA, why=d.why, hypothesis={"id": ids[-1], "text": d.text, "independent": d.independent})
+        j.add("hypothesis_added", by=MISTABRA, why=d.why, hypothesis={"id": ids[-1], "text": d.text, "independent": d.independent, "revives": d.revives})
     study(j, gw, tuple(ids), recorder=recorder)
     return tuple(ids)
 

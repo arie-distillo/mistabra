@@ -13,6 +13,7 @@ The rules that nobody can switch off live here, in `apply`: they hold however an
 - Mistabra may withdraw its own proposal, never a person's hypothesis.
 - A replacement is carried out only when the new hypothesis was assessed against every relevant observation. It takes the place of an
   old one only if all the observations that support the old one support it too, and of an analyst's only with their approval.
+- What a person rejected does not come back inside something longer: such a hypothesis waits until a person lets it in.
 """
 from __future__ import annotations
 
@@ -111,7 +112,8 @@ def apply(st: State, e: Event) -> State:
             _need(by != MISTABRA or k not in st.judged, "a person has judged this relevance; Mistabra does not change it")
             return st.with_(relevance=_put(st.relevance, k, bool(d["relevant"])), judged=st.judged | {k} if by != MISTABRA else st.judged)
         case "hypothesis_added":
-            h = Hypothesis.model_validate({**d["hypothesis"], "author": by, "version": 1, "status": "proposed"})
+            h = Hypothesis.model_validate({**d["hypothesis"], "author": by, "version": 1, "status": "proposed", "let_in": by != MISTABRA})
+            _need(all(o in st.hypotheses and st.hypotheses[o].status == "rejected" for o in h.revives), "only a rejected hypothesis can be revived")
             _need(h.id not in st.hypotheses, f"hypothesis {h.id!r} is already there")
             _need(h.id not in st.ids_used, f"{h.id!r} was the id of a hypothesis that is gone; the audit trail needs a new one")
             return st.with_(ids_used=st.ids_used | {h.id}, hypotheses=_put(st.hypotheses, h.id, h.model_copy(
@@ -121,8 +123,13 @@ def apply(st: State, e: Event) -> State:
             _need(by != MISTABRA, "Mistabra never rewords a hypothesis: it proposes a replacement")
             _need(bool(d["text"].strip()) and d["text"].strip() != h.text, "a new wording is needed")
             confirmed = tuple(s for s in st.signals(h.id) if s.status == "confirmed")
-            return st.with_(hypotheses=_put(st.hypotheses, h.id, h.model_copy(update={"text": d["text"].strip(), "version": h.version + 1})),
+            return st.with_(hypotheses=_put(st.hypotheses, h.id, h.model_copy(update={"text": d["text"].strip(), "version": h.version + 1, "let_in": True})),
                             earlier_wording=st.earlier_wording + confirmed)
+        case "hypothesis_let_in":
+            h = _held(st, d["hypothesis"])
+            _need(by != MISTABRA, "only a person lets in what contains a rejected hypothesis")
+            _need(st.waits(h.id), f"{h.id!r} does not wait for anyone")
+            return st.with_(hypotheses=_put(st.hypotheses, h.id, h.model_copy(update={"let_in": True})))
         case "reached_independently":
             h = _held(st, d["hypothesis"])
             return st.with_(hypotheses=_put(st.hypotheses, h.id, h.model_copy(update={"independent": True})))
@@ -155,7 +162,10 @@ def apply(st: State, e: Event) -> State:
             _need(not left, f"{r.new!r} was not yet assessed against {', '.join(left)}")
             gone = {o for o in r.old if o in st.hypotheses and st.covered(o, r.new)}
             _need(by != MISTABRA or not any(st.needs_approval(o) for o in gone), "replacing an analyst's hypothesis needs their approval")
+            _need(by != MISTABRA or not st.waits(r.new), "it contains a rejected hypothesis: a person must let it in")
             new = st.hypotheses[r.new]
+            if by != MISTABRA:
+                new = new.model_copy(update={"let_in": True})
             if len(r.old) == 1 and gone and st.hypotheses[r.old[0]].is_lambda:      # sharpening an intuition: still the analyst's
                 new = new.model_copy(update={"is_lambda": True})
             st = st.with_(replacements={k: v for k, v in st.replacements.items() if k != r.new}, hypotheses=_put(st.hypotheses, new.id, new))
@@ -248,7 +258,10 @@ def _describe(e: Event, before: State, after: State) -> str:
         case "risk_set": return f"{'changed' if d['risk']['id'] in before.risks else 'added'} the {after.risks[d['risk']['id']].kind} “{d['risk']['text']}”"
         case "observation_added": return f"added the observation “{d['observation']['text']}”"
         case "relevance_set": return f"judged {d['observation']} {'relevant' if d['relevant'] else 'not relevant'} to {d['risk']}"
-        case "hypothesis_added": return f"raised the hypothesis {name(d['hypothesis']['id'])}"
+        case "hypothesis_added":
+            held = d["hypothesis"].get("revives") if e.by == MISTABRA else ()
+            return f"raised the hypothesis {name(d['hypothesis']['id'])}" + (f"; it waits, because it contains the rejected {', '.join(map(name, held))}" if held else "")
+        case "hypothesis_let_in": return f"let in the hypothesis {name(d['hypothesis'])}"
         case "hypothesis_reworded": return f"reworded {name(d['hypothesis'])} to “{d['text']}”"
         case "reached_independently": return f"reached {name(d['hypothesis'])} again, without seeing it"
         case "support_set":

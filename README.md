@@ -34,7 +34,7 @@ Four things, and three relationships between them:
 - **conflicts with** warns that a hypothesis contradicts the context. It never rejects it.
 
 **An example.** Six observations about a cold store, two working hypotheses and two baselines. Thicker lines are
-stronger signals; blue supports, pink weakens. The values are illustrative.
+stronger signals; orange supports, dashed red weakens. The values are illustrative.
 
 ![Evidence graph: six observations linked to two working hypotheses and two baselines; the working hypotheses lead to the risk that vaccine stock spoils](docs/assets/ontology-example.png)
 
@@ -72,7 +72,7 @@ isn't told which is which, or what the risk is.
 
 A refined or joined hypothesis is first a proposal. It takes the place of an earlier one only if it says all that
 matters in it and is supported by everything that supported it. An analyst's hypothesis is never replaced without
-their approval.
+their approval, and what they rejected doesn't come back inside a longer hypothesis unless they let it in.
 
 **Everything can be played back.** Each step is recorded with who, when and why, and any earlier state can be shown
 again. Here Mistabra proposes to join two hypotheses (step 6), and the analyst approves (step 7). This is an
@@ -181,7 +181,7 @@ analyst's own hypotheses with one more fact; it counts by the rule set in advanc
 
 ## Responsible use
 
-Mistabra is a reasoning aid for analysts investigating systems, processes and incidents. A score, a standing or an
+Mistabra is a reasoning aid for analysts investigating systems, processes and incidents. A signal, a strength or an
 articulated hypothesis is a prompt for human judgment, never evidence on its own, and never a basis for action
 against a person. Do not use it to profile or monitor individuals or groups, or to infer anything about a person's
 beliefs, identity or intentions from their ordinary behaviour.

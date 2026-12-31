@@ -18,7 +18,7 @@ The 40 scenarios are played from the first observation on, and nine checks judge
 | Check | Scenarios | Passes when |
 | --- | --- | --- |
 | `causes` | `miss_01`-`miss_17`, `cold_store_chain` | the cause the analyst missed is found in at least 7 of 10 cases |
-| `alarms` | `miss_ctrl_*`, `flood_control` | no new hypothesis reaches 0.5 and stands out from its baselines. One that builds on an analyst's hypothesis is listed for a person to judge and does not count |
+| `alarms` | `miss_ctrl_*`, `flood_control` | no new hypothesis reaches 0.5 and stands out from its baselines. One that builds on an analyst's hypothesis is listed for a person to judge and does not count. Nor does one that would lower the risk, or one that waits for the analyst |
 | `refuted` | `conj_*`, `flood_*` | hypotheses that the facts refute only together end at 0.35 or less, and below every supported one |
 | `look-alikes` | `community_safety` | weak signals get more than ordinary look-alikes in at least 9 of 10 pairs |
 | `competing` | `burnt_bread_ach_classic` | the cause that survives the analysis of competing hypotheses is the strongest of the four |
